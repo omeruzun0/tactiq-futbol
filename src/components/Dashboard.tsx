@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { AnalysisResult, BookmakerProfile } from "@/lib/football/types";
 import AnalysisView from "./AnalysisView";
 import CouponScanner from "./CouponScanner";
+import NbaDashboard from "./nba/NbaDashboard";
 import SettingsModal, { StatusData } from "./SettingsModal";
 import TeamPicker, { TeamOption } from "./TeamPicker";
 import { CalendarDays, Loader2, Search, Settings, Ticket } from "lucide-react";
@@ -31,6 +32,7 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [sport, setSport] = useState<"football" | "nba">("football");
   const [bookie, setBookie] = useState<BookmakerProfile>("iddaa");
 
   useEffect(() => {
@@ -158,8 +160,34 @@ export default function Dashboard() {
               <p className="text-xs text-slate-400">Oyun tarzı benzerliğine göre bahis güvenilirlik analizi</p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            {status && (
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Spor Seçici: Futbol | NBA Oyuncu */}
+            <div className="inline-flex rounded-xl border border-slate-700 bg-slate-900 p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setSport("football")}
+                className={`rounded-lg px-3 py-1.5 font-extrabold transition ${
+                  sport === "football"
+                    ? "bg-emerald-500 text-slate-950"
+                    : "text-slate-300 hover:text-white"
+                }`}
+              >
+                Futbol
+              </button>
+              <button
+                type="button"
+                onClick={() => setSport("nba")}
+                className={`rounded-lg px-3 py-1.5 font-extrabold transition ${
+                  sport === "nba"
+                    ? "bg-orange-500 text-slate-950"
+                    : "text-slate-300 hover:text-white"
+                }`}
+              >
+                NBA Oyuncu
+              </button>
+            </div>
+
+            {sport === "football" && status && (
               <span className="hidden items-center gap-1.5 rounded-full border border-slate-700 bg-slate-900 px-3 py-1 text-xs text-slate-300 sm:inline-flex">
                 {running ? (
                   <Loader2 className="h-3 w-3 animate-spin text-emerald-400" />
@@ -171,38 +199,42 @@ export default function Dashboard() {
                   : `${status.totals.withStats} maç istatistiği (${status.season}/${status.season + 1})`}
               </span>
             )}
-            <div className="inline-flex rounded-xl border border-slate-700 bg-slate-900 p-0.5 text-[11px]">
-              {(
-                [
-                  { id: "iddaa", label: "İddaa" },
-                  { id: "international", label: "Uluslararası" },
-                ] as const
-              ).map((b) => (
+            {sport === "football" && (
+              <>
+                <div className="inline-flex rounded-xl border border-slate-700 bg-slate-900 p-0.5 text-[11px]">
+                  {(
+                    [
+                      { id: "iddaa", label: "İddaa" },
+                      { id: "international", label: "Uluslararası" },
+                    ] as const
+                  ).map((b) => (
+                    <button
+                      key={b.id}
+                      type="button"
+                      onClick={() => changeBookie(b.id)}
+                      className={`rounded-lg px-2.5 py-1.5 font-bold transition ${
+                        bookie === b.id ? "bg-cyan-500 text-slate-950" : "text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      {b.label}
+                    </button>
+                  ))}
+                </div>
                 <button
-                  key={b.id}
-                  type="button"
-                  onClick={() => changeBookie(b.id)}
-                  className={`rounded-lg px-2.5 py-1.5 font-bold transition ${
-                    bookie === b.id ? "bg-cyan-500 text-slate-950" : "text-slate-400 hover:text-white"
+                  onClick={() => {
+                    setResult(null);
+                    setSelectedFixture(null);
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                    !result
+                      ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-300"
+                      : "border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800"
                   }`}
                 >
-                  {b.label}
+                  <Ticket className="h-3.5 w-3.5" /> Günün Kuponu
                 </button>
-              ))}
-            </div>
-            <button
-              onClick={() => {
-                setResult(null);
-                setSelectedFixture(null);
-              }}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition ${
-                !result
-                  ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-300"
-                  : "border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800"
-              }`}
-            >
-              <Ticket className="h-3.5 w-3.5" /> Günün Kuponu
-            </button>
+              </>
+            )}
             <button
               onClick={() => setSettingsOpen(true)}
               className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400"
@@ -214,6 +246,10 @@ export default function Dashboard() {
       </header>
 
       <main className="mx-auto max-w-7xl px-4 py-5">
+        {sport === "nba" ? (
+          <NbaDashboard />
+        ) : (
+          <>
         {running && status && (
           <div className="mb-5 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4">
             <div className="flex items-center justify-between text-xs text-emerald-200">
@@ -329,6 +365,8 @@ export default function Dashboard() {
             )}
           </section>
         </div>
+          </>
+        )}
       </main>
 
       <SettingsModal

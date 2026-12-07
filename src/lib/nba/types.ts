@@ -1,0 +1,220 @@
+export type NbaStatKey = "pts" | "reb" | "ast";
+export type NbaPosGroup = "G" | "F" | "C";
+
+export interface NbaTeamRef {
+  id: number;
+  name: string;
+  abbr: string;
+  logo?: string;
+}
+
+export interface NbaTeamGameStats {
+  pts: number;
+  fga: number;
+  fgm: number;
+  tpa: number;
+  tpm: number;
+  fta: number;
+  ftm: number;
+  reb: number;
+  oreb: number;
+  dreb: number;
+  ast: number;
+  tov: number;
+  stl: number;
+  blk: number;
+  paintPts: number;
+  fastBreakPts: number;
+  pace: number; // tahmin edilen hücum sayısı
+  ortg: number; // 100 hücumda atılan sayı
+  drtg: number; // 100 hücumda yenilen sayı
+}
+
+export interface NbaPlayerBox {
+  id: number;
+  name: string;
+  rawPos: string;
+  pos: NbaPosGroup;
+  starter: boolean;
+  min: number;
+  pts: number;
+  reb: number;
+  ast: number;
+  fga: number;
+  tpa: number;
+  fta: number;
+  tov: number;
+}
+
+export interface NbaStoredGame {
+  id: number;
+  season: number;
+  date: string;
+  ts: number;
+  status: "FINAL" | "LIVE" | "SCHEDULED";
+  home: NbaTeamRef;
+  away: NbaTeamRef;
+  score: { home: number | null; away: number | null };
+  spread?: number; // ev sahibi handikapı (örn. -6.5)
+  overUnder?: number; // toplam sayı baremi (örn. 224.5)
+  teamStats?: { home: NbaTeamGameStats; away: NbaTeamGameStats };
+  players?: { home: NbaPlayerBox[]; away: NbaPlayerBox[] };
+  detailFetched?: boolean;
+}
+
+export interface NbaStoreData {
+  version: number;
+  season: number;
+  games: Record<string, NbaStoredGame>;
+  lastSync?: string;
+  updatedAt: number;
+}
+
+export interface NbaInjuryEntry {
+  playerId?: number;
+  name: string;
+  status: string; // Out, Questionable, Day-To-Day, Doubtful
+  detail?: string;
+}
+
+export interface NbaPropLine {
+  stat: NbaStatKey;
+  line: number;
+  overOdds?: number;
+  underOdds?: number;
+  bookmaker?: string;
+  isRealLine: boolean;
+}
+
+export type NbaStyleKey =
+  | "pace"
+  | "ortg"
+  | "drtg"
+  | "threeRate"
+  | "paintShare"
+  | "fastBreakShare"
+  | "rebRate"
+  | "astRate"
+  | "tovForced";
+
+export const NBA_STYLE_LABELS: Record<NbaStyleKey, string> = {
+  pace: "Tempo (Pace)",
+  ortg: "Hücum Verimliliği (ORtg)",
+  drtg: "Savunma Verimliliği (DRtg)",
+  threeRate: "Üçlük Ağırlığı",
+  paintShare: "Boyalı Alan Oyunu",
+  fastBreakShare: "Hızlı Hücum",
+  rebRate: "Ribaund Gücü",
+  astRate: "Pas & Asist Paylaşımı",
+  tovForced: "Savunma Baskısı (Top Kaybı)",
+};
+
+export interface NbaTeamProfileView {
+  id: number;
+  name: string;
+  abbr: string;
+  logo?: string;
+  played: number;
+  wins: number;
+  losses: number;
+  pace: number;
+  ortg: number;
+  drtg: number;
+  isBackToBack: boolean;
+  styleLabel: string;
+  percentiles: Partial<Record<NbaStyleKey, number>>;
+  /** Bu takımın G/F/C mevkilerine lig ortalamasına göre verdiği oran (1.00 = lig ort.) */
+  dvp: Record<NbaPosGroup, { pts: number; reb: number; ast: number }>;
+}
+
+export interface NbaPlayerGameLog {
+  gameId: number;
+  date: string;
+  opponent: string;
+  oppAbbr: string;
+  isHome: boolean;
+  min: number;
+  pts: number;
+  reb: number;
+  ast: number;
+  similarity: number; // 0-100 (bugünkü rakibe oyun tarzı benzerliği)
+}
+
+export interface NbaPropEvaluation {
+  stat: NbaStatKey;
+  statLabel: string; // "Sayı" | "Ribaund" | "Asist"
+  projected: number;
+  seasonAvg: number;
+  l5Avg: number;
+  l10Avg: number;
+  similarAvg: number | null;
+  stdDev: number;
+  line: number;
+  isRealLine: boolean;
+  bookmaker?: string;
+  overOdds?: number;
+  underOdds?: number;
+  overProb: number; // 0-100
+  underProb: number; // 0-100
+  bestSide: "over" | "under";
+  bestProb: number; // 0-100
+  bestOdds?: number;
+  fairOdds: number;
+  valueEdge?: number;
+  confidence: number; // 0-100
+  /** Son 5, Son 10, Sezon ve Benzer Rakiplere karşı bestSide tutma sayıları */
+  hits: {
+    l5: { hit: number; total: number };
+    l10: { hit: number; total: number };
+    season: { hit: number; total: number };
+    similar: { hit: number; total: number };
+  };
+  /** Son 5 maç değerleri (grafik için, en yeni sağda veya solda) */
+  l5Values: Array<{ val: number; opp: string; min: number; hit: boolean }>;
+  factors: string[];
+}
+
+export interface NbaPlayerAnalysis {
+  id: number;
+  name: string;
+  teamId: number;
+  teamAbbr: string;
+  side: "home" | "away";
+  rawPos: string;
+  pos: NbaPosGroup;
+  gamesPlayed: number;
+  avgMin: number;
+  projMin: number;
+  injuryStatus?: string;
+  missing: boolean;
+  props: Record<NbaStatKey, NbaPropEvaluation>;
+  bestProp: NbaPropEvaluation;
+  recentLogs: NbaPlayerGameLog[];
+  similarLogs: NbaPlayerGameLog[];
+}
+
+export interface NbaGameAnalysis {
+  game: {
+    id: number;
+    date: string;
+    status: string;
+    spread?: number;
+    overUnder?: number;
+    blowoutRisk: "Düşük" | "Orta" | "Yüksek";
+  };
+  home: NbaTeamProfileView;
+  away: NbaTeamProfileView;
+  injuries: { home: NbaInjuryEntry[]; away: NbaInjuryEntry[] };
+  oddsSource: string | null;
+  hasRealProps: boolean;
+  players: NbaPlayerAnalysis[];
+  topPicks: Array<{
+    playerId: number;
+    playerName: string;
+    teamAbbr: string;
+    pos: NbaPosGroup;
+    prop: NbaPropEvaluation;
+  }>;
+  missingPlayerIds: number[];
+  generatedAt: string;
+}

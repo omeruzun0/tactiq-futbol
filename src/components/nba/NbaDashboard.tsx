@@ -1,0 +1,1109 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  NBA_STYLE_LABELS,
+  NbaGameAnalysis,
+  NbaPlayerAnalysis,
+  NbaPropEvaluation,
+  NbaStatKey,
+  NbaStyleKey,
+} from "@/lib/nba/types";
+import {
+  Activity,
+  AlertTriangle,
+  ArrowRight,
+  BarChart3,
+  CalendarDays,
+  DollarSign,
+  Flame,
+  Loader2,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Ticket,
+  TrendingUp,
+  UserMinus,
+  Users,
+} from "lucide-react";
+
+interface NbaStatus {
+  season: number;
+  totals: { games: number; finished: number; withBoxscore: number };
+  sync: { running: boolean; phase: string; message: string; done: number; total: number; error?: string };
+}
+
+interface NbaCatalogGame {
+  id: number;
+  date: string;
+  status: string;
+  home: { id: number; name: string; abbr: string; logo?: string };
+  away: { id: number; name: string; abbr: string; logo?: string };
+  score: { home: number | null; away: number | null };
+  spread: number | null;
+  overUnder: number | null;
+  homeB2B: boolean;
+  awayB2B: boolean;
+}
+
+interface NbaDailyPick {
+  gameId: number;
+  date: string;
+  matchLabel: string;
+  playerId: number;
+  playerName: string;
+  teamAbbr: string;
+  pos: string;
+  prop: NbaPropEvaluation;
+}
+
+interface NbaPicksResponse {
+  scannedGames: number;
+  realOddsGames: number;
+  withOdds: boolean;
+  coupon: { legs: NbaDailyPick[]; totalOdds: number };
+  allPicks: NbaDailyPick[];
+}
+
+function fmtLine(n: number) {
+  return n.toFixed(1).replace(".", ",");
+}
+
+function normalCdf(z: number): number {
+  const t = 1 / (1 + 0.2316419 * Math.abs(z));
+  const d = 0.3989422804014327 * Math.exp((-z * z) / 2);
+  const p =
+    d *
+    t *
+    (0.31938153 +
+      t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+  return z >= 0 ? 1 - p : p;
+}
+
+function MiniL5Bars({
+  values,
+  line,
+}: {
+  values: Array<{ val: number; opp: string; min: number; hit: boolean }>;
+  line: number;
+}) {
+  const maxVal = Math.max(line * 1.25, ...values.map((v) => v.val), 1);
+  return (
+    <div className="flex items-end gap-1.5 h-14 pt-2">
+      {values.map((v, i) => {
+        const hPct = Math.max(14, Math.min(100, Math.round((v.val / maxVal) * 100)));
+        const isOver = v.val > line;
+        return (
+          <div key={i} className="flex flex-1 flex-col items-center gap-0.5">
+            <span className="text-[10px] font-bold text-white">{v.val}</span>
+            <div className="w-full flex items-end justify-center h-7 bg-slate-800/60 rounded-sm overflow-hidden">
+              <div
+                style={{ height: `${hPct}%` }}
+                className={`w-full rounded-t-sm transition-all ${
+                  isOver ? "bg-emerald-500" : "bg-rose-500/80"
+                }`}
+              />
+            </div>
+            <span className="text-[9px] text-slate-500">{v.opp}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function PlayerDetailCard({ player }: { player: NbaPlayerAnalysis }) {
+  const [stat, setStat] = useState<NbaStatKey>(player.bestProp.stat);
+  const prop = player.props[stat];
+  const [customLine, setCustomLine] = useState<number>(prop.line);
+  const [customDir, setCustomDir] = useState<"over" | "under">(prop.bestSide);
+  const [siteOddsText, setSiteOddsText] = useState<string>(
+    prop.bestOdds ? String(prop.bestOdds) : ""
+  );
+
+  useEffect(() => {
+    const p = player.props[stat];
+    setCustomLine(p.line);
+    setCustomDir(p.bestSide);
+    setSiteOddsText(p.bestOdds ? String(p.bestOdds) : "");
+  }, [player.id, stat, player.props]);
+
+  // Kullanıcının girdiği Stake/Melbet baremine göre anlık olasılık & L5/L10/Benzer isabet
+  const safeStd = Math.max(1.25, prop.stdDev);
+  const pOver = Math.min(0.95, Math.max(0.05, 1 - normalCdf((customLine - prop.projected) / safeStd)));
+  const probPct = Math.round((customDir === "over" ? pOver : 1 - pOver) * 1000) / 10;
+  const check = (v: number) => (customDir === "over" ? v > customLine : v < customLine);
+
+  const l5Logs = player.recentLogs.slice(0, 5).reverse();
+  const l5Hit = l5Logs.filter((l) => check(l[stat])).length;
+  const l10Hit = player.recentLogs.filter((l) => check(l[stat])).length;
+  const simHit = player.similarLogs.filter((l) => check(l[stat])).length;
+
+  const siteOdds = parseFloat(siteOddsText.replace(",", "."));
+  const hasSiteOdds = Number.isFinite(siteOdds) && siteOdds > 1.01;
+  const implied = hasSiteOdds ? 100 / siteOdds : null;
+  const edge = implied !== null ? Math.round((probPct - implied) * 10) / 10 : null;
+
+  return (
+    <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-950/70 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div className="flex items-center gap-2">
+            <span className="rounded bg-orange-500/20 px-2 py-0.5 text-[10px] font-bold text-orange-300">
+              {player.teamAbbr} • {player.rawPos}
+            </span>
+            <h4 className="text-base font-extrabold text-white">{player.name}</h4>
+            {player.injuryStatus && (
+              <span className="rounded-full bg-rose-500/20 px-2 py-0.5 text-[10px] font-bold text-rose-300">
+                {player.injuryStatus}
+              </span>
+            )}
+          </div>
+          <p className="mt-0.5 text-xs text-slate-400">
+            Ort. Süre: <strong className="text-slate-200">{player.avgMin} dk</strong> → Beklenen Süre:{" "}
+            <strong className="text-emerald-400">{player.projMin} dk</strong> • {player.gamesPlayed} maç
+          </p>
+        </div>
+
+        {/* Sayı / Ribaund / Asist geçişi */}
+        <div className="inline-flex rounded-xl border border-slate-800 bg-slate-900 p-1 text-xs">
+          {(["pts", "reb", "ast"] as NbaStatKey[]).map((k) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => setStat(k)}
+              className={`rounded-lg px-3 py-1.5 font-bold transition ${
+                stat === k ? "bg-orange-500 text-slate-950" : "text-slate-300 hover:text-white"
+              }`}
+            >
+              {player.props[k].statLabel} ({player.props[k].projected})
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* İstatistik Özeti + Son 5 Bar Grafiği */}
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
+        <div className="md:col-span-5 grid grid-cols-2 gap-2 text-xs">
+          <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-2.5">
+            <div className="text-[10px] text-emerald-300">Model Projeksiyonu</div>
+            <div className="text-xl font-black text-white">{prop.projected}</div>
+            <div className="text-[10px] text-slate-400">Sezon: {prop.seasonAvg}</div>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-2.5">
+            <div className="text-[10px] text-slate-400">Son 5 / Son 10</div>
+            <div className="text-lg font-bold text-white">
+              {prop.l5Avg} <span className="text-xs text-slate-500">/ {prop.l10Avg}</span>
+            </div>
+            <div className="text-[10px] text-cyan-300">
+              Benzer rakipler: {prop.similarAvg ?? "-"}
+            </div>
+          </div>
+        </div>
+
+        <div className="md:col-span-7 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+          <div className="flex items-center justify-between text-[11px] text-slate-400">
+            <span>Son 5 Maç ({fmtLine(customLine)} baremine göre)</span>
+            <span className="font-bold text-emerald-400">
+              L5: {l5Hit}/{l5Logs.length} • L10: {l10Hit}/{player.recentLogs.length} • Benzer: {simHit}/{player.similarLogs.length}
+            </span>
+          </div>
+          <MiniL5Bars
+            values={l5Logs.map((l) => ({
+              val: l[stat],
+              opp: l.oppAbbr,
+              min: l.min,
+              hit: check(l[stat]),
+            }))}
+            line={customLine}
+          />
+        </div>
+      </div>
+
+      {/* Stake / Melbet Barem & Oran Kontrol */}
+      <div className="rounded-xl border border-cyan-500/30 bg-cyan-950/15 p-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="font-bold text-cyan-300">
+            Barem & Oran Kontrol {prop.isRealLine ? `(${prop.bookmaker} canlı baremi)` : "(Stake / Melbet baremini ayarla)"}
+          </span>
+          <span className="text-slate-300">
+            Olasılık: <strong className="text-emerald-400">%{probPct.toFixed(1)}</strong> • Adil Oran:{" "}
+            <strong className="text-white">{(100 / Math.max(1, probPct)).toFixed(2)}</strong>
+          </span>
+        </div>
+
+        <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <div className="flex items-center overflow-hidden rounded-lg border border-slate-700 bg-slate-950">
+            <button
+              type="button"
+              onClick={() => setCustomLine((l) => Math.max(0.5, l - 1))}
+              className="h-9 w-10 border-r border-slate-800 text-base font-bold text-white hover:bg-slate-800"
+            >
+              −
+            </button>
+            <div className="flex-1 text-center text-sm font-extrabold text-white">
+              {fmtLine(customLine)}
+            </div>
+            <button
+              type="button"
+              onClick={() => setCustomLine((l) => l + 1)}
+              className="h-9 w-10 border-l border-slate-800 text-base font-bold text-white hover:bg-slate-800"
+            >
+              +
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-700 bg-slate-950 p-1">
+            {(["over", "under"] as const).map((d) => (
+              <button
+                key={d}
+                type="button"
+                onClick={() => setCustomDir(d)}
+                className={`rounded-md py-1 text-xs font-bold ${
+                  customDir === d ? "bg-orange-500 text-slate-950" : "text-slate-300"
+                }`}
+              >
+                {d === "over" ? "Üst" : "Alt"}
+              </button>
+            ))}
+          </div>
+
+          <input
+            type="text"
+            inputMode="decimal"
+            value={siteOddsText}
+            onChange={(e) => setSiteOddsText(e.target.value)}
+            placeholder="Stake / Site Oranı (ör. 1.85)"
+            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-bold text-white placeholder-slate-500 focus:border-cyan-500 focus:outline-none"
+          />
+        </div>
+
+        {hasSiteOdds && edge !== null && (
+          <div
+            className={`mt-2.5 flex flex-wrap items-center justify-between rounded-lg border px-3 py-1.5 text-xs ${
+              edge >= 3 && probPct >= 56
+                ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-200"
+                : edge >= 0
+                ? "border-amber-500/40 bg-amber-500/10 text-amber-200"
+                : "border-rose-500/40 bg-rose-500/10 text-rose-200"
+            }`}
+          >
+            <span className="font-extrabold">
+              {edge >= 3 && probPct >= 56
+                ? "OYNA — Değerli + Yüksek Olasılık"
+                : edge >= 0
+                ? "DEĞERLİ — Orta Risk"
+                : "UZAK DUR — Oran Kurtarmıyor"}
+            </span>
+            <span>
+              Model %{probPct.toFixed(1)} vs Oran %{implied!.toFixed(1)} ({edge >= 0 ? "+" : ""}
+              {edge.toFixed(1)}%)
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Analiz Gerekçeleri */}
+      {prop.factors.length > 0 && (
+        <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-3 text-xs">
+          <div className="mb-1.5 font-bold text-orange-300">Analiz Gerekçeleri (Tempo • DvP • Benzer Rakipler)</div>
+          <ul className="space-y-1 text-slate-300 list-disc pl-4">
+            {prop.factors.map((f, i) => (
+              <li key={i}>{f}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {/* Benzer Oyun Tarzlı Rakiplere Karşı Tablo */}
+      <div>
+        <div className="mb-1.5 text-xs font-bold text-slate-200">
+          Benzer Oyun Tarzlı Rakiplere Karşı Maçları
+        </div>
+        <div className="overflow-x-auto rounded-xl border border-slate-800">
+          <table className="w-full min-w-[440px] text-[11px]">
+            <thead className="bg-slate-900 text-slate-400">
+              <tr>
+                <th className="px-2.5 py-1.5 text-left">Rakip</th>
+                <th className="px-2 py-1.5 text-right">Benzerlik</th>
+                <th className="px-2 py-1.5 text-right">Dk</th>
+                <th className="px-2 py-1.5 text-right">Sayı</th>
+                <th className="px-2 py-1.5 text-right">Rib</th>
+                <th className="px-2 py-1.5 text-right">Ast</th>
+              </tr>
+            </thead>
+            <tbody>
+              {player.similarLogs.map((l) => (
+                <tr key={l.gameId} className="border-t border-slate-800/70">
+                  <td className="px-2.5 py-1.5 text-slate-200">
+                    {l.isHome ? "(E)" : "(D)"} {l.opponent}
+                    <span className="ml-1.5 text-[10px] text-slate-500">
+                      {new Date(l.date).toLocaleDateString("tr-TR", { day: "2-digit", month: "short" })}
+                    </span>
+                  </td>
+                  <td className="px-2 py-1.5 text-right font-semibold text-cyan-400">%{l.similarity}</td>
+                  <td className="px-2 py-1.5 text-right text-slate-400">{l.min}</td>
+                  <td className={`px-2 py-1.5 text-right font-bold ${stat === "pts" ? (check(l.pts) ? "text-emerald-400" : "text-rose-400") : "text-white"}`}>{l.pts}</td>
+                  <td className={`px-2 py-1.5 text-right font-bold ${stat === "reb" ? (check(l.reb) ? "text-emerald-400" : "text-rose-400") : "text-white"}`}>{l.reb}</td>
+                  <td className={`px-2 py-1.5 text-right font-bold ${stat === "ast" ? (check(l.ast) ? "text-emerald-400" : "text-rose-400") : "text-white"}`}>{l.ast}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function NbaDashboard() {
+  const [status, setStatus] = useState<NbaStatus | null>(null);
+  const [games, setGames] = useState<NbaCatalogGame[]>([]);
+  const [selectedGameId, setSelectedGameId] = useState<number | null>(null);
+  const [analysis, setAnalysis] = useState<(NbaGameAnalysis & { remainingCredits?: number | null }) | null>(null);
+  const [selectedPlayerId, setSelectedPlayerId] = useState<number | null>(null);
+  const [gameTab, setGameTab] = useState<"picks" | "players" | "injuries" | "style">("picks");
+  const [statFilter, setStatFilter] = useState<"all" | NbaStatKey>("all");
+  const [loadingGame, setLoadingGame] = useState(false);
+
+  // Günün NBA Kuponu & Tarayıcı
+  const [daily, setDaily] = useState<NbaPicksResponse | null>(null);
+  const [loadingDaily, setLoadingDaily] = useState(false);
+  const [dailyStat, setDailyStat] = useState<"all" | NbaStatKey>("all");
+
+  const loadStatus = useCallback(async () => {
+    const r = await fetch("/api/nba/status");
+    const d = (await r.json()) as NbaStatus;
+    setStatus(d);
+    return d;
+  }, []);
+
+  const loadCatalog = useCallback(async () => {
+    const r = await fetch("/api/nba/catalog?days=3");
+    const d = await r.json();
+    setGames(d.games ?? []);
+  }, []);
+
+  const loadDaily = useCallback(async (stat: "all" | NbaStatKey, withOdds = false) => {
+    setLoadingDaily(true);
+    try {
+      const r = await fetch(`/api/nba/picks?days=2&stat=${stat}&withOdds=${withOdds ? "1" : "0"}`);
+      const d = (await r.json()) as NbaPicksResponse;
+      setDaily(d);
+    } finally {
+      setLoadingDaily(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadStatus();
+    loadCatalog();
+    loadDaily("all", false);
+  }, [loadStatus, loadCatalog, loadDaily]);
+
+  const running = status?.sync.running;
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(async () => {
+      const s = await loadStatus();
+      loadCatalog();
+      if (!s.sync.running) loadDaily(dailyStat, false);
+    }, 2500);
+    return () => clearInterval(t);
+  }, [running, loadStatus, loadCatalog, loadDaily, dailyStat]);
+
+  const openGame = async (gameId: number, fetchOdds = false, missingIds?: number[]) => {
+    setSelectedGameId(gameId);
+    setLoadingGame(true);
+    try {
+      const qs = new URLSearchParams({ gameId: String(gameId) });
+      if (fetchOdds) qs.set("fetchOdds", "1");
+      if (missingIds !== undefined) qs.set("missing", missingIds.join(","));
+      const r = await fetch(`/api/nba/game?${qs}`);
+      const d = await r.json();
+      if (r.ok) {
+        setAnalysis(d);
+        if (d.players?.length) {
+          setSelectedPlayerId((prev) =>
+            d.players.some((p: NbaPlayerAnalysis) => p.id === prev) ? prev : d.players[0].id
+          );
+        }
+      }
+    } finally {
+      setLoadingGame(false);
+    }
+  };
+
+  const toggleMissing = (playerId: number) => {
+    if (!analysis || !selectedGameId) return;
+    const set = new Set(analysis.missingPlayerIds);
+    if (set.has(playerId)) set.delete(playerId);
+    else set.add(playerId);
+    openGame(selectedGameId, false, [...set]);
+  };
+
+  const syncPct =
+    status?.sync.total && status.sync.total > 0
+      ? Math.round((status.sync.done / status.sync.total) * 100)
+      : 0;
+
+  const activePlayer =
+    analysis?.players.find((p) => p.id === selectedPlayerId) ?? analysis?.players[0] ?? null;
+
+  return (
+    <div className="space-y-4">
+      {running && status && (
+        <div className="rounded-2xl border border-orange-500/30 bg-orange-500/10 p-4">
+          <div className="flex items-center justify-between text-xs text-orange-200">
+            <span className="flex items-center gap-2 font-semibold">
+              <Loader2 className="h-4 w-4 animate-spin text-orange-400" />
+              {status.sync.message}
+            </span>
+            <span>%{syncPct}</span>
+          </div>
+          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+            <div className="h-full bg-orange-400 transition-all" style={{ width: `${syncPct}%` }} />
+          </div>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        {/* Sol Panel: NBA Bülteni */}
+        <aside className="space-y-4 lg:col-span-4">
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedGameId(null);
+              setAnalysis(null);
+            }}
+            className={`flex w-full items-center justify-between rounded-2xl border p-3.5 text-left transition ${
+              !analysis
+                ? "border-orange-500/60 bg-orange-500/15 text-orange-200"
+                : "border-slate-800 bg-slate-900/60 text-slate-200 hover:border-slate-700"
+            }`}
+          >
+            <span className="flex items-center gap-2 text-sm font-extrabold">
+              <Ticket className="h-4 w-4 text-orange-400" />
+              Günün NBA Oyuncu Kuponu
+            </span>
+            <span className="text-[11px] text-slate-400">
+              {status?.totals.withBoxscore ?? 0} maç verisi
+            </span>
+          </button>
+
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="flex items-center gap-2 text-sm font-bold text-white">
+                <CalendarDays className="h-4 w-4 text-orange-400" /> NBA Bülteni ({games.length})
+              </h2>
+              <button
+                type="button"
+                onClick={async () => {
+                  await fetch("/api/nba/status", { method: "POST" });
+                  loadStatus();
+                }}
+                className="rounded-lg border border-slate-700 p-1.5 text-slate-300 hover:bg-slate-800"
+                title="NBA verilerini güncelle"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${running ? "animate-spin" : ""}`} />
+              </button>
+            </div>
+
+            {games.length === 0 ? (
+              <p className="text-xs text-slate-500">
+                NBA 2026-27 sezonu verileri yükleniyor...
+              </p>
+            ) : (
+              <div className="max-h-[65vh] space-y-2 overflow-y-auto pr-1">
+                {games.map((g) => (
+                  <button
+                    key={g.id}
+                    type="button"
+                    onClick={() => openGame(g.id, false)}
+                    className={`w-full rounded-xl border p-3 text-left transition ${
+                      selectedGameId === g.id
+                        ? "border-orange-500/70 bg-slate-900"
+                        : "border-slate-800 bg-slate-950/50 hover:border-slate-700"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between text-[10px] text-slate-400">
+                      <span>
+                        {new Date(g.date).toLocaleString("tr-TR", {
+                          day: "2-digit",
+                          month: "short",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {g.overUnder && <span className="text-cyan-400">O/U {g.overUnder}</span>}
+                        {g.spread !== null && (
+                          <span className="text-orange-300">
+                            {g.home.abbr} {g.spread > 0 ? `+${g.spread}` : g.spread}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="mt-1 flex items-center justify-between text-xs font-bold text-white">
+                      <span>
+                        {g.away.name}{" "}
+                        {g.awayB2B && (
+                          <span className="ml-1 rounded bg-rose-500/20 px-1 py-0.5 text-[9px] text-rose-300">B2B</span>
+                        )}
+                      </span>
+                      {g.score.away !== null && <span className="text-orange-400">{g.score.away}</span>}
+                    </div>
+                    <div className="mt-0.5 flex items-center justify-between text-xs font-bold text-slate-300">
+                      <span>
+                        @ {g.home.name}{" "}
+                        {g.homeB2B && (
+                          <span className="ml-1 rounded bg-rose-500/20 px-1 py-0.5 text-[9px] text-rose-300">B2B</span>
+                        )}
+                      </span>
+                      {g.score.home !== null && <span className="text-orange-400">{g.score.home}</span>}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </aside>
+
+        {/* Sağ Panel: Günün NBA Kuponu veya Maç Analizi */}
+        <section className="lg:col-span-8">
+          {loadingGame ? (
+            <div className="flex h-64 items-center justify-center rounded-2xl border border-slate-800 bg-slate-900/50 text-sm text-slate-400">
+              <Loader2 className="mr-2 h-5 w-5 animate-spin text-orange-400" />
+              NBA oyuncu profilleri, tempo, DvP ve sakatlıklar analiz ediliyor...
+            </div>
+          ) : analysis ? (
+            <div className="space-y-4">
+              {/* Maç Başlık Kartı */}
+              <div className="rounded-2xl border border-slate-800 bg-gradient-to-br from-slate-900 to-slate-950 p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs text-slate-400">
+                    <span className="font-bold text-orange-400">NBA 2026-27</span> •{" "}
+                    {new Date(analysis.game.date).toLocaleString("tr-TR", {
+                      dateStyle: "medium",
+                      timeStyle: "short",
+                    })}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                        analysis.game.blowoutRisk === "Yüksek"
+                          ? "bg-rose-500/20 text-rose-300"
+                          : analysis.game.blowoutRisk === "Orta"
+                          ? "bg-amber-500/20 text-amber-300"
+                          : "bg-emerald-500/20 text-emerald-300"
+                      }`}
+                    >
+                      Fark (Blowout) Riski: {analysis.game.blowoutRisk}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => openGame(analysis.game.id, true, analysis.missingPlayerIds)}
+                      className="inline-flex items-center gap-1 rounded-xl bg-orange-500 px-3 py-1.5 text-xs font-extrabold text-slate-950 hover:bg-orange-400"
+                    >
+                      <DollarSign className="h-3.5 w-3.5" />
+                      {analysis.hasRealProps
+                        ? `Canlı Barem (${analysis.oddsSource})`
+                        : "Canlı Barem & Oran Çek (The Odds API)"}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Takım Karşılaştırması */}
+                <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {[
+                    { t: analysis.away, tag: "Deplasman" },
+                    { t: analysis.home, tag: "Ev Sahibi" },
+                  ].map(({ t, tag }) => (
+                    <div
+                      key={t.id}
+                      className="rounded-xl border border-slate-800 bg-slate-950/60 p-3"
+                    >
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          {t.logo && (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img src={t.logo} alt="" className="h-8 w-8 object-contain" />
+                          )}
+                          <div>
+                            <div className="text-sm font-extrabold text-white">
+                              {t.name}{" "}
+                              {t.isBackToBack && (
+                                <span className="ml-1 rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] text-rose-300">
+                                  B2B
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-slate-400">
+                              {tag} • {t.wins}G-{t.losses}M • {t.styleLabel}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="mt-2 grid grid-cols-3 gap-1.5 text-center text-[11px]">
+                        <div className="rounded bg-slate-900 py-1">
+                          <span className="text-slate-500">Pace </span>
+                          <strong className="text-orange-300">{t.pace}</strong>
+                        </div>
+                        <div className="rounded bg-slate-900 py-1">
+                          <span className="text-slate-500">ORtg </span>
+                          <strong className="text-emerald-400">{t.ortg}</strong>
+                        </div>
+                        <div className="rounded bg-slate-900 py-1">
+                          <span className="text-slate-500">DRtg </span>
+                          <strong className="text-cyan-400">{t.drtg}</strong>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {(analysis.injuries.home.length > 0 || analysis.injuries.away.length > 0) && (
+                  <div className="mt-3 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-[11px] text-rose-200">
+                    <div className="mb-1 flex items-center gap-1.5 font-bold text-rose-300">
+                      <AlertTriangle className="h-3.5 w-3.5" /> Canlı Sakatlık Raporu
+                    </div>
+                    <div className="flex flex-wrap gap-x-4 gap-y-1">
+                      {[...analysis.injuries.away, ...analysis.injuries.home].slice(0, 8).map((inj, i) => (
+                        <span key={i}>
+                          <strong>{inj.name}</strong> ({inj.status})
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Maç Sekmeleri */}
+              <div className="flex flex-wrap gap-1.5 rounded-xl border border-slate-800 bg-slate-900/70 p-1.5">
+                {(
+                  [
+                    { id: "picks", label: "En Güçlü Oyuncu Bahisleri", icon: ShieldCheck },
+                    { id: "players", label: "Oyuncu Detay & Stake Kontrol", icon: BarChart3 },
+                    {
+                      id: "injuries",
+                      label: `Kadro / Sakatlık (${analysis.missingPlayerIds.length} eksik)`,
+                      icon: UserMinus,
+                    },
+                    { id: "style", label: "Tempo, Stil & DvP", icon: Activity },
+                  ] as const
+                ).map((t) => {
+                  const Icon = t.icon;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setGameTab(t.id)}
+                      className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition ${
+                        gameTab === t.id ? "bg-orange-500 text-slate-950" : "text-slate-300 hover:bg-slate-800"
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5" /> {t.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {gameTab === "picks" && (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        { id: "all", label: "Tümü" },
+                        { id: "pts", label: "Sayı" },
+                        { id: "reb", label: "Ribaund" },
+                        { id: "ast", label: "Asist" },
+                      ] as const
+                    ).map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setStatFilter(f.id)}
+                        className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                          statFilter === f.id
+                            ? "bg-orange-500 text-slate-950"
+                            : "border border-slate-800 bg-slate-900 text-slate-300"
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    {analysis.topPicks
+                      .filter((tp) => statFilter === "all" || tp.prop.stat === statFilter)
+                      .map((tp, idx) => {
+                        const pr = tp.prop;
+                        return (
+                          <button
+                            key={`${tp.playerId}-${pr.stat}`}
+                            type="button"
+                            onClick={() => {
+                              setSelectedPlayerId(tp.playerId);
+                              setGameTab("players");
+                            }}
+                            className="rounded-2xl border border-slate-800 bg-slate-950/75 p-4 text-left transition hover:border-orange-500/60"
+                          >
+                            <div className="flex items-center justify-between text-[10px]">
+                              <span className="font-bold text-orange-300">
+                                #{idx + 1} • {tp.teamAbbr} ({tp.pos})
+                              </span>
+                              <span className="font-bold text-emerald-400">
+                                Güven: {pr.confidence}/100
+                              </span>
+                            </div>
+                            <div className="mt-1 flex items-baseline justify-between gap-2">
+                              <span className="text-sm font-extrabold text-white">{tp.playerName}</span>
+                              <span className="text-sm font-black text-emerald-400">
+                                %{pr.bestProb.toFixed(1)}
+                              </span>
+                            </div>
+                            <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+                              <span className="rounded-lg border border-orange-500/30 bg-orange-500/15 px-2 py-0.5 text-xs font-bold text-orange-200">
+                                {pr.statLabel} {fmtLine(pr.line)} {pr.bestSide === "over" ? "Üst" : "Alt"}
+                              </span>
+                              <span className="text-xs font-bold text-white">
+                                {pr.bestOdds ? `${pr.bestOdds.toFixed(2)} (${pr.bookmaker})` : `Adil ${pr.fairOdds.toFixed(2)}`}
+                              </span>
+                            </div>
+
+                            <div className="mt-2 flex flex-wrap gap-x-3 text-[11px] text-slate-400">
+                              <span>Proj: <strong className="text-white">{pr.projected}</strong></span>
+                              <span>Son 5: <strong className="text-emerald-400">{pr.hits.l5.hit}/{pr.hits.l5.total}</strong></span>
+                              <span>Son 10: <strong className="text-slate-200">{pr.hits.l10.hit}/{pr.hits.l10.total}</strong></span>
+                              {pr.hits.similar.total > 0 && (
+                                <span>Benzer: <strong className="text-cyan-300">{pr.hits.similar.hit}/{pr.hits.similar.total}</strong></span>
+                              )}
+                            </div>
+
+                            <MiniL5Bars values={pr.l5Values} line={pr.line} />
+
+                            {pr.factors[0] && (
+                              <p className="mt-2 text-[11px] text-slate-400 line-clamp-2">{pr.factors[0]}</p>
+                            )}
+                          </button>
+                        );
+                      })}
+                  </div>
+                </div>
+              )}
+
+              {gameTab === "players" && (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap gap-1.5">
+                    {analysis.players.map((pl) => (
+                      <button
+                        key={pl.id}
+                        type="button"
+                        onClick={() => setSelectedPlayerId(pl.id)}
+                        className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                          activePlayer?.id === pl.id
+                            ? "border-orange-500 bg-orange-500 text-slate-950"
+                            : pl.missing
+                            ? "border-rose-500/40 bg-rose-950/20 text-rose-300 line-through"
+                            : "border-slate-800 bg-slate-900 text-slate-200 hover:border-slate-700"
+                        }`}
+                      >
+                        <span className="mr-1 opacity-70">{pl.teamAbbr}</span>
+                        {pl.name}
+                      </button>
+                    ))}
+                  </div>
+                  {activePlayer && <PlayerDetailCard player={activePlayer} />}
+                </div>
+              )}
+
+              {gameTab === "injuries" && (
+                <div className="space-y-3">
+                  <p className="text-xs text-slate-400">
+                    Oynamayacak oyuncuları tıklayıp <strong>Eksik</strong> işaretleyin; kalan takım arkadaşlarının Sayı, Ribaund ve Asist projeksiyonları Usage paylarına göre anlık yeniden hesaplanır.
+                  </p>
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                    {(["away", "home"] as const).map((side) => {
+                      const team = side === "home" ? analysis.home : analysis.away;
+                      const list = analysis.players.filter((p) => p.side === side);
+                      return (
+                        <div key={side} className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5 space-y-1.5">
+                          <div className="text-xs font-bold text-orange-300 mb-2">{team.name} Rotasyonu</div>
+                          {list.map((p) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => toggleMissing(p.id)}
+                              className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left text-xs transition ${
+                                p.missing
+                                  ? "border-rose-500/60 bg-rose-500/10 text-rose-300 line-through"
+                                  : "border-slate-800 bg-slate-900/60 text-white hover:border-slate-700"
+                              }`}
+                            >
+                              <span>
+                                <strong>{p.name}</strong>{" "}
+                                <span className="text-[10px] text-slate-400">
+                                  ({p.rawPos} • {p.props.pts.seasonAvg}s / {p.props.reb.seasonAvg}r / {p.props.ast.seasonAvg}a)
+                                </span>
+                              </span>
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                  p.missing ? "bg-rose-500/20 text-rose-300" : "bg-emerald-500/15 text-emerald-300"
+                                }`}
+                              >
+                                {p.missing ? "Eksik" : "Oynuyor"}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {gameTab === "style" && (
+                <div className="space-y-4">
+                  {/* Mevki Bazlı Savunma (DvP) */}
+                  <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+                    <h4 className="mb-2 flex items-center gap-2 text-xs font-bold text-orange-300">
+                      <Users className="h-4 w-4" /> Mevki Bazlı Savunma (DvP — 1.00 = Lig Ort., 1.05+ = Zayıf Savunma)
+                    </h4>
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2 text-xs">
+                      {[analysis.away, analysis.home].map((t) => (
+                        <div key={t.id} className="rounded-lg border border-slate-800 bg-slate-900/60 p-3">
+                          <div className="mb-2 font-bold text-white">{t.name} Rakiplere Ne Veriyor?</div>
+                          <table className="w-full text-[11px]">
+                            <thead>
+                              <tr className="text-slate-500">
+                                <th className="text-left">Mevki</th>
+                                <th className="text-right">Sayı</th>
+                                <th className="text-right">Ribaund</th>
+                                <th className="text-right">Asist</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {(["G", "F", "C"] as const).map((pos) => (
+                                <tr key={pos} className="border-t border-slate-800">
+                                  <td className="py-1 font-bold text-slate-300">
+                                    {pos === "G" ? "Guard (G)" : pos === "F" ? "Forvet (F)" : "Pivot (C)"}
+                                  </td>
+                                  {(["pts", "reb", "ast"] as NbaStatKey[]).map((k) => {
+                                    const v = t.dvp[pos][k];
+                                    return (
+                                      <td
+                                        key={k}
+                                        className={`text-right font-bold ${
+                                          v >= 1.04 ? "text-emerald-400" : v <= 0.96 ? "text-rose-400" : "text-slate-300"
+                                        }`}
+                                      >
+                                        x{v.toFixed(2)}
+                                      </td>
+                                    );
+                                  })}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* 9 Boyutlu Oyun Tarzı Profili */}
+                  <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 space-y-2">
+                    <div className="mb-2 flex justify-between text-xs font-bold">
+                      <span className="text-orange-400">{analysis.away.name}</span>
+                      <span className="text-slate-400">Oyun Tarzı Yüzdelik Dilimleri</span>
+                      <span className="text-cyan-400">{analysis.home.name}</span>
+                    </div>
+                    {(Object.keys(NBA_STYLE_LABELS) as NbaStyleKey[]).map((k) => {
+                      const a = analysis.away.percentiles[k] ?? 50;
+                      const h = analysis.home.percentiles[k] ?? 50;
+                      return (
+                        <div key={k}>
+                          <div className="flex justify-between text-[11px]">
+                            <span className="font-bold text-orange-400">{a}</span>
+                            <span className="text-slate-300">{NBA_STYLE_LABELS[k]}</span>
+                            <span className="font-bold text-cyan-400">{h}</span>
+                          </div>
+                          <div className="flex h-1.5 gap-1 mt-0.5">
+                            <div className="flex flex-1 justify-end rounded-l-full bg-slate-800 overflow-hidden">
+                              <div className="bg-orange-500" style={{ width: `${a}%` }} />
+                            </div>
+                            <div className="flex-1 rounded-r-full bg-slate-800 overflow-hidden">
+                              <div className="h-full bg-cyan-500" style={{ width: `${h}%` }} />
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            /* Varsayılan Görünüm: Günün En Güçlü NBA Oyuncu Kuponu & Tarayıcı */
+            <div className="space-y-4">
+              <div className="rounded-2xl border border-orange-500/30 bg-gradient-to-br from-slate-900 via-slate-900 to-orange-950/25 p-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="flex items-center gap-2 text-base font-extrabold text-white">
+                      <Flame className="h-5 w-5 text-orange-400" />
+                      Günün En Güçlü NBA Oyuncu Tahminleri (Sayı • Ribaund • Asist)
+                    </h2>
+                    <p className="mt-0.5 text-xs text-slate-400">
+                      Tempo, hücum/savunma verimliliği, mevki bazlı savunma (DvP), benzer rakipler ve Son 5/10 performansı tarar.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => loadDaily(dailyStat, false)}
+                      disabled={loadingDaily}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${loadingDaily ? "animate-spin" : ""}`} />
+                      Hızlı Tara
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => loadDaily(dailyStat, true)}
+                      disabled={loadingDaily}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-orange-500 px-3.5 py-2 text-xs font-extrabold text-slate-950 hover:bg-orange-400"
+                    >
+                      <DollarSign className="h-3.5 w-3.5" />
+                      Canlı Barem/Oranlarla Tara
+                    </button>
+                  </div>
+                </div>
+
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      { id: "all", label: "Tümü (Sayı + Rib + Ast)" },
+                      { id: "pts", label: "Sadece Sayı" },
+                      { id: "reb", label: "Sadece Ribaund" },
+                      { id: "ast", label: "Sadece Asist" },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => {
+                        setDailyStat(f.id);
+                        loadDaily(f.id, false);
+                      }}
+                      className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                        dailyStat === f.id
+                          ? "bg-orange-500 text-slate-950"
+                          : "border border-slate-800 bg-slate-900 text-slate-300"
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {loadingDaily ? (
+                <div className="flex h-48 items-center justify-center rounded-2xl border border-slate-800 bg-slate-900/50 text-sm text-slate-400">
+                  <Loader2 className="mr-2 h-5 w-5 animate-spin text-orange-400" />
+                  NBA maçları taranıyor...
+                </div>
+              ) : !daily || daily.coupon.legs.length === 0 ? (
+                <div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-8 text-center text-sm text-slate-400">
+                  Yaklaşan NBA maçları yüklendiğinde günün en güçlü oyuncu kuponu burada görünecek. Soldan herhangi bir maça da tıklayabilirsin.
+                </div>
+              ) : (
+                <>
+                  <div className="rounded-2xl border border-orange-500/40 bg-slate-900/80 p-5">
+                    <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                      <div className="flex items-center gap-2">
+                        <Sparkles className="h-4 w-4 text-orange-400" />
+                        <h3 className="text-sm font-extrabold text-white">
+                          Önerilen 4&apos;lü NBA Oyuncu Kuponu
+                        </h3>
+                        <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300">
+                          {daily.scannedGames} maç tarandı
+                        </span>
+                      </div>
+                      <div className="rounded-xl border border-orange-500/40 bg-orange-500/15 px-3 py-1 text-center">
+                        <div className="text-[9px] text-orange-300">Toplam Oran</div>
+                        <div className="text-base font-black text-orange-400">
+                          {daily.coupon.totalOdds.toFixed(2)}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="mt-3 space-y-2.5">
+                      {daily.coupon.legs.map((item, i) => {
+                        const pr = item.prop;
+                        return (
+                          <div
+                            key={`${item.gameId}-${item.playerId}-${pr.stat}`}
+                            className="flex flex-col gap-2 rounded-xl border border-slate-800 bg-slate-950/75 p-3.5 sm:flex-row sm:items-center sm:justify-between"
+                          >
+                            <div className="flex-1 min-w-0">
+                              <div className="text-[10px] text-slate-400">
+                                <strong className="text-orange-400">#{i + 1}</strong> • {item.matchLabel} •{" "}
+                                {item.teamAbbr} ({item.pos})
+                              </div>
+                              <div className="mt-0.5 text-sm font-extrabold text-white">
+                                {item.playerName}
+                              </div>
+                              <div className="mt-1 flex flex-wrap items-center gap-2">
+                                <span className="rounded-lg border border-orange-500/30 bg-orange-500/15 px-2.5 py-0.5 text-xs font-extrabold text-orange-200">
+                                  {pr.statLabel} {fmtLine(pr.line)} {pr.bestSide === "over" ? "Üst" : "Alt"}
+                                </span>
+                                <span className="text-xs text-slate-300">
+                                  Proj: <strong className="text-white">{pr.projected}</strong>
+                                </span>
+                                <span className="text-[11px] text-emerald-400 font-semibold">
+                                  Son 5: {pr.hits.l5.hit}/{pr.hits.l5.total}
+                                </span>
+                                {pr.hits.similar.total > 0 && (
+                                  <span className="text-[11px] text-cyan-300">
+                                    Benzer: {pr.hits.similar.hit}/{pr.hits.similar.total}
+                                  </span>
+                                )}
+                                {pr.valueEdge !== undefined && pr.valueEdge > 0 && (
+                                  <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                                    <TrendingUp className="h-3 w-3" /> +{pr.valueEdge}% Değer
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <div className="flex items-center justify-between gap-3 sm:justify-end">
+                              <div className="text-right">
+                                <div className="text-[10px] text-slate-400">
+                                  {pr.bestOdds ? pr.bookmaker : "Adil Oran"}
+                                </div>
+                                <div className="text-lg font-black text-orange-400">
+                                  {(pr.bestOdds ?? pr.fairOdds).toFixed(2)}
+                                </div>
+                                <div className="text-[10px] text-slate-400">Güven: {pr.confidence}</div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => openGame(item.gameId, false)}
+                                className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:border-orange-500/60"
+                              >
+                                İncele <ArrowRight className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}
