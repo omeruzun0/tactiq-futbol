@@ -110,6 +110,18 @@ export interface OutcomeSelection {
   samples: Array<{ hit: boolean; w: number; top: boolean }>;
 }
 
+export interface MatchOdds {
+  provider: string;
+  homeWin?: number;
+  draw?: number;
+  awayWin?: number;
+  totalLine?: number;
+  overOdds?: number;
+  underOdds?: number;
+  doubleChance1X?: number;
+  doubleChanceX2?: number;
+}
+
 export interface EvaluatedPick {
   key: string;
   group: MarketGroup;
@@ -121,6 +133,9 @@ export interface EvaluatedPick {
   hitTotal: number;
   confidence: number; // 0-100
   fairOdds: number;
+  bookOdds?: number;
+  bookProvider?: string;
+  valueEdge?: number;
 }
 
 export interface RefereeInfo {
@@ -162,6 +177,7 @@ export interface AnalysisResult {
   competition: { id: number; name: string };
   kickoff?: string;
   referee?: RefereeInfo;
+  odds?: MatchOdds | null;
   expected: Partial<Record<Metric, { home: number; away: number }>>;
   topScores: Array<{ home: number; away: number; p: number }>;
   families: CountFamily[];

@@ -54,7 +54,16 @@ function PickCard({ pick, rank }: { pick: EvaluatedPick; rank?: number }) {
           </span>
         )}
         {pick.hitRate !== null && <span>Ağırlıklı isabet: %{pick.hitRate.toFixed(0)}</span>}
-        <span>Adil oran: {pick.fairOdds.toFixed(2)}</span>
+        {pick.bookOdds ? (
+          <span className="text-cyan-300 font-semibold">
+            {pick.bookProvider || "Piyasa"}: {pick.bookOdds.toFixed(2)}
+            {pick.valueEdge !== undefined && pick.valueEdge > 0 && (
+              <strong className="ml-1 text-emerald-400">(+{pick.valueEdge.toFixed(1)}% Değer)</strong>
+            )}
+          </span>
+        ) : (
+          <span>Adil oran: {pick.fairOdds.toFixed(2)}</span>
+        )}
       </div>
     </div>
   );
@@ -491,6 +500,20 @@ export default function AnalysisView({
           {statRow("Beklenen şut", "shots")}
           {statRow("Beklenen isabetli şut", "sot")}
         </div>
+
+        {result.odds && (
+          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-cyan-500/25 bg-cyan-950/15 px-3 py-2 text-[11px] text-slate-300">
+            <span className="font-bold text-cyan-300">Canlı Piyasa ({result.odds.provider}):</span>
+            {result.odds.homeWin && <span>MS 1: <strong className="text-white">{result.odds.homeWin.toFixed(2)}</strong></span>}
+            {result.odds.draw && <span>MS X: <strong className="text-white">{result.odds.draw.toFixed(2)}</strong></span>}
+            {result.odds.awayWin && <span>MS 2: <strong className="text-white">{result.odds.awayWin.toFixed(2)}</strong></span>}
+            {result.odds.totalLine && result.odds.overOdds && result.odds.underOdds && (
+              <span>
+                • {fmtLine(result.odds.totalLine)} Üst: <strong className="text-emerald-300">{result.odds.overOdds.toFixed(2)}</strong> / Alt: <strong className="text-emerald-300">{result.odds.underOdds.toFixed(2)}</strong>
+              </span>
+            )}
+          </div>
+        )}
 
         {/* Taktiksel Reaksiyonlar (Özel Eşleşme Etkileri) */}
         {result.reactions.length > 0 && (

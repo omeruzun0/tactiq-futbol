@@ -3,9 +3,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { AnalysisResult } from "@/lib/football/types";
 import AnalysisView from "./AnalysisView";
+import CouponScanner from "./CouponScanner";
 import SettingsModal, { StatusData } from "./SettingsModal";
 import TeamPicker, { TeamOption } from "./TeamPicker";
-import { CalendarDays, Loader2, Search, Settings } from "lucide-react";
+import { CalendarDays, Loader2, Search, Settings, Ticket } from "lucide-react";
 
 interface FixtureItem {
   id: number;
@@ -139,6 +140,19 @@ export default function Dashboard() {
               </span>
             )}
             <button
+              onClick={() => {
+                setResult(null);
+                setSelectedFixture(null);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                !result
+                  ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-300"
+                  : "border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800"
+              }`}
+            >
+              <Ticket className="h-3.5 w-3.5" /> Günün Kuponu
+            </button>
+            <button
               onClick={() => setSettingsOpen(true)}
               className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400"
             >
@@ -254,13 +268,12 @@ export default function Dashboard() {
             ) : result ? (
               <AnalysisView result={result} onToggleMissing={handleToggleMissing} />
             ) : (
-              <div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-10 text-center text-sm text-slate-400">
-                Bültenden bir maç seçin ya da iki takım yazıp <strong className="text-white">Analiz Et</strong>&apos;e basın.
-                <p className="mt-2 text-xs text-slate-500">
-                  Uygulama her takımın bu sezon rakibine benzeyen takımlara karşı yaptığı faul, korner, kart, şut ve gol sayılarına bakar
-                  ve tüm bahis seçenekleri arasından en güvenilirini sıralar.
-                </p>
-              </div>
+              <CouponScanner
+                onSelectMatch={(homeId, awayId, fixtureId) => {
+                  setSelectedFixture(fixtureId);
+                  analyze(homeId, awayId, fixtureId);
+                }}
+              />
             )}
           </section>
         </div>

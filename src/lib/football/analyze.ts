@@ -27,6 +27,7 @@ import {
   AnalysisResult,
   CountFamily,
   MarketGroup,
+  MatchOdds,
   Metric,
   OutcomeSelection,
   RefereeInfo,
@@ -230,6 +231,7 @@ export interface AnalyzeOptions {
   leagueId?: number;
   referee?: string;
   missingPlayerIds?: number[];
+  odds?: MatchOdds | null;
 }
 
 export function analyzeMatch(homeId: number, awayId: number, opts: AnalyzeOptions = {}): AnalysisResult {
@@ -759,11 +761,12 @@ export function analyzeMatch(homeId: number, awayId: number, opts: AnalyzeOption
     competition: { id: compId, name: leagueById(compId)?.name ?? String(compId) },
     kickoff: fx?.date,
     referee,
+    odds: opts.odds ?? null,
     expected,
     topScores: scores.slice(0, 8).map((s) => ({ ...s, p: Math.round(s.p * 1000) / 10 })),
     families,
     outcomes,
-    topPicks: rankTopPicks(families, outcomes),
+    topPicks: rankTopPicks(families, outcomes, { odds: opts.odds, minOdds: 1.30 }),
     similar: { home: similarList(ds, H, A), away: similarList(ds, A, H) },
     profiles: { home: profileView(ds, H.id), away: profileView(ds, A.id) },
     reactions: react.reactions,

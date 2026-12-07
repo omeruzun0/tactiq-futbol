@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { analyzeMatch } from "@/lib/football/analyze";
 import { ensurePlayersForTeams } from "@/lib/football/espn";
+import { fetchFixtureOdds } from "@/lib/football/odds";
+import { loadStore } from "@/lib/football/store";
 
 export const dynamic = "force-dynamic";
 
@@ -12,8 +14,15 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "İki farklı takım seçin." }, { status: 400 });
   }
   try {
-    // İki takımın son 6 maçındaki oyuncu verilerini (henüz önbellekte yoksa) hızlıca yükle
-    await ensurePlayersForTeams([home, away], 6);
+    const fixtureId = sp.get("fixture") ? Number(sp.get("fixture")) : undefined;
+    const store = loadStore();
+    const fx = fixtureId ? store.fixtures[fixtureId] : undefined;
+
+    // Oyuncu verisi ve (yaklaşan maçsa) gerçek piyasa oranlarını paralel çek
+    const [, odds] = await Promise.all([
+      ensurePlayersForTeams([home, away], 6),
+      fx ? fetchFixtureOdds(fx.leagueId, fx.id) : Promise.resolve(null),
+    ]);
 
     const missingRaw = sp.get("missing") || "";
     const missingPlayerIds = missingRaw
@@ -22,10 +31,11 @@ export async function GET(req: NextRequest) {
       .filter((n) => Number.isFinite(n) && n > 0);
 
     const result = analyzeMatch(home, away, {
-      fixtureId: sp.get("fixture") ? Number(sp.get("fixture")) : undefined,
+      fixtureId,
       leagueId: sp.get("league") ? Number(sp.get("league")) : undefined,
       referee: sp.get("referee") || undefined,
       missingPlayerIds,
+      odds,
     });
     return NextResponse.json(result);
   } catch (err) {

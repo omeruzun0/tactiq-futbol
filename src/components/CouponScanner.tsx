@@ -1,0 +1,344 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import { EvaluatedPick, MatchOdds } from "@/lib/football/types";
+import {
+  ArrowRight,
+  Flame,
+  Loader2,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Ticket,
+  TrendingUp,
+} from "lucide-react";
+
+interface ScannedMatchPick {
+  fixtureId: number;
+  leagueId: number;
+  leagueName: string;
+  date: string;
+  home: { id: number; name: string; logo?: string };
+  away: { id: number; name: string; logo?: string };
+  odds: MatchOdds | null;
+  bestPick: EvaluatedPick;
+  alternatives: EvaluatedPick[];
+  topReaction?: string;
+}
+
+interface CouponResponse {
+  days: number;
+  minOdds: number;
+  mode: string;
+  scannedCount: number;
+  matchedCount: number;
+  coupon: {
+    legs: ScannedMatchPick[];
+    totalOdds: number;
+    avgConfidence: number;
+    combinedProb: number;
+  };
+  allScanned: ScannedMatchPick[];
+}
+
+export default function CouponScanner({
+  onSelectMatch,
+}: {
+  onSelectMatch: (homeId: number, awayId: number, fixtureId: number) => void;
+}) {
+  const [days, setDays] = useState<number>(2);
+  const [minOdds, setMinOdds] = useState<number>(1.35);
+  const [legs, setLegs] = useState<number>(4);
+  const [mode, setMode] = useState<"all" | "real_odds" | "stats">("all");
+  const [data, setData] = useState<CouponResponse | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const scan = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const qs = new URLSearchParams({
+        days: String(days),
+        minOdds: String(minOdds),
+        legs: String(legs),
+        mode,
+      });
+      const r = await fetch(`/api/coupon?${qs}`);
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || "Tarama başarısız");
+      setData(d);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
+  }, [days, minOdds, legs, mode]);
+
+  useEffect(() => {
+    scan();
+  }, [scan]);
+
+  return (
+    <div className="space-y-5">
+      {/* Filtre ve Tarayıcı Başlığı */}
+      <div className="rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950/25 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="flex items-center gap-2 text-base font-extrabold text-white">
+              <Ticket className="h-5 w-5 text-emerald-400" />
+              Günün En Güvenilir Kuponu & Otomatik Maç Tarayıcı
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-400">
+              Yaklaşan tüm maçları tarar, gerçek piyasa barem/oranlarını çeker ve seçtiğin minimum oranın üstündeki en güvenilir tercihleri çıkarır.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={scan}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+            Yeniden Tara
+          </button>
+        </div>
+
+        {/* Filtre Kontrolleri */}
+        <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+          <div>
+            <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              Tarih Aralığı
+            </label>
+            <select
+              value={days}
+              onChange={(e) => setDays(Number(e.target.value))}
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs font-semibold text-white"
+            >
+              <option value={1}>Sadece Bugün</option>
+              <option value={2}>Bugün + Yarın</option>
+              <option value={3}>3 Günlük Bülten</option>
+              <option value={7}>7 Günlük Bülten</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              Minimum Oran
+            </label>
+            <select
+              value={minOdds}
+              onChange={(e) => setMinOdds(Number(e.target.value))}
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs font-semibold text-emerald-400"
+            >
+              <option value={1.25}>1.25+ (Garanti)</option>
+              <option value={1.35}>1.35+ (Önerilen)</option>
+              <option value={1.5}>1.50+ (Orta Oran)</option>
+              <option value={1.7}>1.70+ (Yüksek Oran)</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              Pazar Türü
+            </label>
+            <select
+              value={mode}
+              onChange={(e) => setMode(e.target.value as "all" | "real_odds" | "stats")}
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs font-semibold text-white"
+            >
+              <option value="all">Tüm Oynanabilir Pazarlar</option>
+              <option value="real_odds">Sadece Gerçek Oranlılar (MS / Gol)</option>
+              <option value="stats">Faul • Korner • Şut • Kart • Ofsayt</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              Kupon Maç Sayısı
+            </label>
+            <select
+              value={legs}
+              onChange={(e) => setLegs(Number(e.target.value))}
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs font-semibold text-white"
+            >
+              <option value={3}>3 Maçlık Kupon</option>
+              <option value={4}>4 Maçlık Kupon</option>
+              <option value={5}>5 Maçlık Kupon</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      {loading ? (
+        <div className="flex h-52 items-center justify-center rounded-2xl border border-slate-800 bg-slate-900/50 text-sm text-slate-400">
+          <Loader2 className="mr-2 h-5 w-5 animate-spin text-emerald-400" />
+          Bültendeki maçlar ve gerçek piyasa oranları taranıyor...
+        </div>
+      ) : error ? (
+        <div className="rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4 text-sm text-rose-200">
+          {error}
+        </div>
+      ) : !data || data.coupon.legs.length === 0 ? (
+        <div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-8 text-center text-sm text-slate-400">
+          Seçili kriterlerde ({days} gün, min. oran {minOdds.toFixed(2)}) uygun maç bulunamadı.
+          <p className="mt-1 text-xs text-slate-500">
+            Tarih aralığını genişletebilir veya minimum oranı düşürebilirsin.
+          </p>
+        </div>
+      ) : (
+        <>
+          {/* Günün En Güvenilir Kuponu */}
+          <div className="rounded-2xl border border-emerald-500/40 bg-slate-900/80 p-5 shadow-lg shadow-emerald-500/5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-emerald-400" />
+                <h3 className="text-sm font-extrabold text-white">
+                  Önerilen {data.coupon.legs.length} Maçlık Kupon
+                </h3>
+                <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-[11px] text-slate-300">
+                  {data.scannedCount} maç tarandı
+                </span>
+              </div>
+              <div className="flex items-center gap-3 text-xs">
+                <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-center">
+                  <div className="text-[10px] text-emerald-300">Toplam Oran</div>
+                  <div className="text-base font-black text-emerald-400">
+                    {data.coupon.totalOdds.toFixed(2)}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-center">
+                  <div className="text-[10px] text-slate-400">Ort. Güven</div>
+                  <div className="text-base font-black text-white">
+                    {data.coupon.avgConfidence}
+                    <span className="text-[10px] font-normal text-slate-400">/100</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-4 space-y-2.5">
+              {data.coupon.legs.map((item, i) => {
+                const p = item.bestPick;
+                const displayOdds = p.bookOdds ?? p.fairOdds;
+                return (
+                  <div
+                    key={item.fixtureId}
+                    className="flex flex-col gap-2 rounded-xl border border-slate-800 bg-slate-950/75 p-3.5 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-400">
+                        <span className="font-bold text-emerald-400">#{i + 1}</span>
+                        <span>{item.leagueName}</span>
+                        <span>•</span>
+                        <span>
+                          {new Date(item.date).toLocaleString("tr-TR", {
+                            day: "2-digit",
+                            month: "short",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </span>
+                        {item.topReaction && (
+                          <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-300">
+                            <Flame className="h-2.5 w-2.5" /> {item.topReaction}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="mt-1 text-sm font-bold text-white">
+                        {item.home.name} <span className="text-slate-500">vs</span> {item.away.name}
+                      </div>
+
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                        <span className="rounded-lg bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-xs font-extrabold text-emerald-300">
+                          {p.label}
+                        </span>
+                        <span className="text-xs text-slate-300">
+                          Olasılık: <strong className="text-white">%{p.probability.toFixed(1)}</strong>
+                        </span>
+                        {p.hitTotal > 0 && (
+                          <span className="text-[11px] text-slate-400">
+                            Benzer maç: <strong className="text-slate-200">{p.hitCount}/{p.hitTotal}</strong>
+                          </span>
+                        )}
+                        {p.valueEdge !== undefined && p.valueEdge > 0 && (
+                          <span className="inline-flex items-center gap-0.5 rounded-full bg-cyan-500/15 px-2 py-0.5 text-[10px] font-bold text-cyan-300">
+                            <TrendingUp className="h-3 w-3" /> +{p.valueEdge.toFixed(1)}% Değer
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 sm:justify-end">
+                      <div className="text-right">
+                        <div className="text-[10px] text-slate-400">
+                          {p.bookOdds ? `${p.bookProvider || "Piyasa"} Oranı` : "Tahmini Oran"}
+                        </div>
+                        <div className="text-lg font-black text-emerald-400">
+                          {displayOdds.toFixed(2)}
+                        </div>
+                        <div className="text-[10px] text-slate-400">Güven: {p.confidence}</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onSelectMatch(item.home.id, item.away.id, item.fixtureId)}
+                        className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:border-emerald-500/60 hover:bg-slate-800"
+                      >
+                        İncele <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Tüm Taranan Maçlar Listesi */}
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-4">
+            <h3 className="mb-3 flex items-center gap-2 text-sm font-bold text-white">
+              <ShieldCheck className="h-4 w-4 text-cyan-400" />
+              Tüm Taranan Maçlar — En Güvenilir Oynanabilir Tercihler ({data.allScanned.length})
+            </h3>
+            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+              {data.allScanned.map((item) => {
+                const p = item.bestPick;
+                const displayOdds = p.bookOdds ?? p.fairOdds;
+                return (
+                  <button
+                    key={item.fixtureId}
+                    type="button"
+                    onClick={() => onSelectMatch(item.home.id, item.away.id, item.fixtureId)}
+                    className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-left transition hover:border-emerald-500/50 hover:bg-slate-900"
+                  >
+                    <div className="flex items-center justify-between text-[10px] text-slate-400">
+                      <span className="text-emerald-400/90">{item.leagueName}</span>
+                      <span>Güven: <strong className="text-white">{p.confidence}</strong></span>
+                    </div>
+                    <div className="mt-0.5 text-xs font-bold text-white">
+                      {item.home.name} - {item.away.name}
+                    </div>
+                    <div className="mt-1.5 flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-emerald-300">{p.label}</span>
+                      <span className="rounded bg-slate-800 px-2 py-0.5 text-xs font-extrabold text-white">
+                        {displayOdds.toFixed(2)}
+                        {p.bookOdds ? " ★" : ""}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex items-center justify-between text-[10px] text-slate-400">
+                      <span>Olasılık: %{p.probability.toFixed(1)}</span>
+                      {p.hitTotal > 0 && <span>Benzer maç: {p.hitCount}/{p.hitTotal}</span>}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="mt-2.5 text-[10px] text-slate-500">
+              ★ işaretli oranlar doğrudan canlı piyasadan (ESPN/DraftKings) çekilen gerçek oran ve baremlerdir; diğerleri modelin adil oranıdır.
+            </p>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
