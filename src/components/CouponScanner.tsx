@@ -51,7 +51,7 @@ export default function CouponScanner({
   const [days, setDays] = useState<number>(2);
   const [minOdds, setMinOdds] = useState<number>(1.35);
   const [legs, setLegs] = useState<number>(4);
-  const [mode, setMode] = useState<"all" | "real_odds" | "stats">("all");
+  const [mode, setMode] = useState<"all" | "real_odds" | "stats">("real_odds");
   const [data, setData] = useState<CouponResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);

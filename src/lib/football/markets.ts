@@ -183,6 +183,9 @@ function isPlayableLine(
   odds?: MatchOdds | null,
   bookie: BookmakerProfile = "iddaa"
 ): boolean {
+  // İlk yarı istatistik çizgileri (İY 1.5 korner vb.) çoğu sitede açılmadığı için otomatik öneriye girmez
+  if (fam.period === "ht" && !fam.key.startsWith("htGoals:")) return false;
+
   if (fam.key === "goals:total") {
     if (odds?.totalLine && line === odds.totalLine) return true;
     return line >= 1.5 && line <= 3.5;
@@ -191,16 +194,27 @@ function isPlayableLine(
     return line === 0.5 || line === 1.5;
   }
 
+  // Takım kornerinde 0.5 / 1.5 gibi sitelerde açılmayan çizgileri engelle
+  if (fam.key === "corners:home" || fam.key === "corners:away") {
+    if (line < 2.5 || line > 7.5) return false;
+  }
+  if (fam.key === "corners:total") {
+    if (line < 7.5 || line > 12.5) return false;
+  }
+  if (fam.key === "yellow:total") {
+    if (line < 2.5 || line > 6.5) return false;
+  }
+  if (fam.key === "yellow:home" || fam.key === "yellow:away") {
+    if (line < 1.5 || line > 3.5) return false;
+  }
+
   if (bookie === "iddaa") {
-    // İddaa'nın açtığı gerçek standart baremler
     if (fam.key === "corners:total") return line >= 8.5 && line <= 11.5;
     if (fam.key === "corners:home" || fam.key === "corners:away") return line >= 3.5 && line <= 6.5;
     if (fam.key === "yellow:total") return line >= 3.5 && line <= 5.5;
-    // Faul, şut, ofsayt ve İY istatistikleri: İddaa'da yalnızca ana çizgi (±1.0)
     return Math.abs(line - fam.mean) <= 1.05;
   }
 
-  // Uluslararası siteler daha geniş alternatif çizgi açar
   return Math.abs(line - fam.mean) <= 1.55;
 }
 
