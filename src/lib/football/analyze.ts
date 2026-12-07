@@ -25,6 +25,7 @@ import {
 import { computeReactionsAndPlayerImpact } from "./reactions";
 import {
   AnalysisResult,
+  BookmakerProfile,
   CountFamily,
   MarketGroup,
   MatchOdds,
@@ -232,6 +233,7 @@ export interface AnalyzeOptions {
   referee?: string;
   missingPlayerIds?: number[];
   odds?: MatchOdds | null;
+  bookie?: BookmakerProfile;
 }
 
 export function analyzeMatch(homeId: number, awayId: number, opts: AnalyzeOptions = {}): AnalysisResult {
@@ -766,7 +768,11 @@ export function analyzeMatch(homeId: number, awayId: number, opts: AnalyzeOption
     topScores: scores.slice(0, 8).map((s) => ({ ...s, p: Math.round(s.p * 1000) / 10 })),
     families,
     outcomes,
-    topPicks: rankTopPicks(families, outcomes, { odds: opts.odds, minOdds: 1.30 }),
+    topPicks: rankTopPicks(families, outcomes, {
+      odds: opts.odds,
+      minOdds: 1.30,
+      bookie: opts.bookie ?? "iddaa",
+    }),
     similar: { home: similarList(ds, H, A), away: similarList(ds, A, H) },
     profiles: { home: profileView(ds, H.id), away: profileView(ds, A.id) },
     reactions: react.reactions,

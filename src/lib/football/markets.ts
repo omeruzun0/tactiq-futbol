@@ -1,5 +1,5 @@
 // Saf olasılık fonksiyonları ve bahis değerlendirme (sunucu + istemci)
-import { CountFamily, EvaluatedPick, MatchOdds, OutcomeSelection, Sample } from "./types";
+import { BookmakerProfile, CountFamily, EvaluatedPick, MatchOdds, OutcomeSelection, Sample } from "./types";
 
 export function poissonPmf(lambda: number, maxK: number): number[] {
   const out: number[] = [];
@@ -175,40 +175,53 @@ export function evaluateOutcome(sel: OutcomeSelection, odds?: MatchOdds | null):
 }
 
 /**
- * Bahis sitelerinde (iddaa vb.) gerçekten açılan oynanabilir ana barem kontrolü.
- * 0.5 Üst Toplam Gol veya ortalamadan çok uzak (1.05 oranlı) çizgileri eler.
+ * Bahis sitesine göre (İddaa vs Uluslararası) gerçekten açılan oynanabilir barem kontrolü.
  */
-function isPlayableLine(fam: CountFamily, line: number, odds?: MatchOdds | null): boolean {
-  // Maç sonu toplam golde 0.5 (1.03 oran) ve 5.5 gibi uç çizgileri önerme
+function isPlayableLine(
+  fam: CountFamily,
+  line: number,
+  odds?: MatchOdds | null,
+  bookie: BookmakerProfile = "iddaa"
+): boolean {
   if (fam.key === "goals:total") {
     if (odds?.totalLine && line === odds.totalLine) return true;
     return line >= 1.5 && line <= 3.5;
   }
-  // Takım golü: sadece 0.5 ve 1.5
-  if (fam.key === "goals:home" || fam.key === "goals:away") {
+  if (fam.key === "goals:home" || fam.key === "goals:away" || fam.key.startsWith("htGoals:")) {
     return line === 0.5 || line === 1.5;
   }
-  // İY gol: sadece 0.5 ve 1.5
-  if (fam.key.startsWith("htGoals:")) {
-    return line === 0.5 || line === 1.5;
+
+  if (bookie === "iddaa") {
+    // İddaa'nın açtığı gerçek standart baremler
+    if (fam.key === "corners:total") return line >= 8.5 && line <= 11.5;
+    if (fam.key === "corners:home" || fam.key === "corners:away") return line >= 3.5 && line <= 6.5;
+    if (fam.key === "yellow:total") return line >= 3.5 && line <= 5.5;
+    // Faul, şut, ofsayt ve İY istatistikleri: İddaa'da yalnızca ana çizgi (±1.0)
+    return Math.abs(line - fam.mean) <= 1.05;
   }
-  // Diğer sayısal pazarlarda (faul, korner, kart, şut, ofsayt): sadece ana barem civarı (±1.5)
+
+  // Uluslararası siteler daha geniş alternatif çizgi açar
   return Math.abs(line - fam.mean) <= 1.55;
+}
+
+/** Seçili bahis sitesinin marjına göre beklenen piyasa oranı (İddaa ~%11, Uluslararası ~%4.5) */
+export function estimatedSiteOdds(fairOdds: number, bookie: BookmakerProfile): number {
+  const payout = bookie === "iddaa" ? 0.89 : 0.955;
+  return Math.max(1.02, Math.round(fairOdds * payout * 100) / 100);
 }
 
 export interface RankOptions {
   limit?: number;
-  /** Minimum oynanabilir oran (varsayılan 1.30 — ~%77 olasılık tavanı, 1.05'lik anlamsız çizgileri eler) */
   minOdds?: number;
-  /** Maksimum oran (varsayılan 2.60 — çok riskli sürprizleri eler) */
   maxOdds?: number;
   odds?: MatchOdds | null;
   mode?: "all" | "real_odds" | "stats";
+  bookie?: BookmakerProfile;
 }
 
 /**
- * Her pazar ailesinden gerçekten oynanabilir (sitede karşılığı olan barem ve oran bandındaki)
- * en güvenilir seçimi bulur ve güven puanına göre sıralar.
+ * Her pazar ailesinden seçili bahis sitesinde gerçekten karşılığı olan barem ve
+ * oran bandındaki en güvenilir seçimi bulur ve güven puanına göre sıralar.
  */
 export function rankTopPicks(
   families: CountFamily[],
@@ -219,32 +232,46 @@ export function rankTopPicks(
   const minOdds = opts.minOdds ?? 1.30;
   const maxOdds = opts.maxOdds ?? 2.60;
   const mode = opts.mode ?? "all";
+  const bookie = opts.bookie ?? "iddaa";
   const odds = opts.odds;
 
   const best = new Map<string, EvaluatedPick>();
 
-  const consider = (familyKey: string, pick: EvaluatedPick, isStatMarket: boolean) => {
+  const consider = (familyKey: string, rawPick: EvaluatedPick, isStatMarket: boolean) => {
+    // İddaa profilindeysek canlı uluslararası oranı İddaa marjına uyarla (~%6.5 düşüş), yoksa direkt kullan
+    const pick: EvaluatedPick =
+      rawPick.bookOdds && bookie === "iddaa"
+        ? {
+            ...rawPick,
+            bookOdds: Math.max(1.04, Math.round(rawPick.bookOdds * 0.935 * 100) / 100),
+            bookProvider: "İddaa Tahmini (Piyasa)",
+            valueEdge: Math.round((rawPick.probability - (100 / Math.max(1.04, rawPick.bookOdds * 0.935))) * 10) / 10,
+          }
+        : rawPick;
+
     if (mode === "real_odds" && !pick.bookOdds) return;
     if (mode === "stats" && !isStatMarket) return;
 
-    const effectiveOdds = pick.bookOdds ?? pick.fairOdds;
+    const effectiveOdds = pick.bookOdds ?? estimatedSiteOdds(pick.fairOdds, bookie);
     if (effectiveOdds < minOdds || effectiveOdds > maxOdds) return;
 
-    // Model olasılığı çok düşük olmasın (en az %42)
     if (pick.probability < 42) return;
 
+    const enriched: EvaluatedPick = pick.bookOdds
+      ? pick
+      : { ...pick, fairOdds: effectiveOdds };
+
     const cur = best.get(familyKey);
-    // Gerçek oranı olup pozitif değer (valueEdge > 0) veren tercihlere küçük bonus
     const score = (x: EvaluatedPick) =>
       x.confidence + (x.bookOdds ? 2 : 0) + (x.valueEdge && x.valueEdge > 0 ? Math.min(4, x.valueEdge * 0.4) : 0);
 
-    if (!cur || score(pick) > score(cur)) best.set(familyKey, pick);
+    if (!cur || score(enriched) > score(cur)) best.set(familyKey, enriched);
   };
 
   for (const fam of families) {
     const isStat = fam.group !== "Goller" && fam.group !== "Maç Sonucu";
     for (const line of fam.lines) {
-      if (!isPlayableLine(fam, line, odds)) continue;
+      if (!isPlayableLine(fam, line, odds, bookie)) continue;
       consider(fam.key, evaluateCountLine(fam, line, "over", odds), isStat);
       consider(fam.key, evaluateCountLine(fam, line, "under", odds), isStat);
     }

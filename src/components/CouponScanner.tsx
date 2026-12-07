@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { EvaluatedPick, MatchOdds } from "@/lib/football/types";
+import { BookmakerProfile, EvaluatedPick, MatchOdds } from "@/lib/football/types";
 import {
   ArrowRight,
   Flame,
@@ -42,8 +42,10 @@ interface CouponResponse {
 }
 
 export default function CouponScanner({
+  bookie,
   onSelectMatch,
 }: {
+  bookie: BookmakerProfile;
   onSelectMatch: (homeId: number, awayId: number, fixtureId: number) => void;
 }) {
   const [days, setDays] = useState<number>(2);
@@ -63,6 +65,7 @@ export default function CouponScanner({
         minOdds: String(minOdds),
         legs: String(legs),
         mode,
+        bookie,
       });
       const r = await fetch(`/api/coupon?${qs}`);
       const d = await r.json();
@@ -73,7 +76,7 @@ export default function CouponScanner({
     } finally {
       setLoading(false);
     }
-  }, [days, minOdds, legs, mode]);
+  }, [days, minOdds, legs, mode, bookie]);
 
   useEffect(() => {
     scan();

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { AnalysisResult } from "@/lib/football/types";
+import { AnalysisResult, BookmakerProfile } from "@/lib/football/types";
 import AnalysisView from "./AnalysisView";
 import CouponScanner from "./CouponScanner";
 import SettingsModal, { StatusData } from "./SettingsModal";
@@ -31,6 +31,28 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [bookie, setBookie] = useState<BookmakerProfile>("iddaa");
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("bookie_profile");
+      if (saved === "iddaa" || saved === "international") setBookie(saved);
+    } catch {
+      // yoksay
+    }
+  }, []);
+
+  const changeBookie = (next: BookmakerProfile) => {
+    setBookie(next);
+    try {
+      localStorage.setItem("bookie_profile", next);
+    } catch {
+      // yoksay
+    }
+    if (activeQuery) {
+      analyze(activeQuery.homeId, activeQuery.awayId, activeQuery.fixtureId, result?.missingPlayerIds ?? [], next);
+    }
+  };
 
   const loadStatus = useCallback(async () => {
     const r = await fetch("/api/status");
@@ -65,12 +87,22 @@ export default function Dashboard() {
 
   const [activeQuery, setActiveQuery] = useState<{ homeId: number; awayId: number; fixtureId?: number } | null>(null);
 
-  const analyze = async (homeId: number, awayId: number, fixtureId?: number, missingIds: number[] = []) => {
+  const analyze = async (
+    homeId: number,
+    awayId: number,
+    fixtureId?: number,
+    missingIds: number[] = [],
+    overrideBookie?: BookmakerProfile
+  ) => {
     setActiveQuery({ homeId, awayId, fixtureId });
     setLoading(true);
     setError(null);
     try {
-      const qs = new URLSearchParams({ home: String(homeId), away: String(awayId) });
+      const qs = new URLSearchParams({
+        home: String(homeId),
+        away: String(awayId),
+        bookie: overrideBookie ?? bookie,
+      });
       if (fixtureId) qs.set("fixture", String(fixtureId));
       if (missingIds.length) qs.set("missing", missingIds.join(","));
       const r = await fetch(`/api/analyze?${qs}`);
@@ -139,6 +171,25 @@ export default function Dashboard() {
                   : `${status.totals.withStats} maç istatistiği (${status.season}/${status.season + 1})`}
               </span>
             )}
+            <div className="inline-flex rounded-xl border border-slate-700 bg-slate-900 p-0.5 text-[11px]">
+              {(
+                [
+                  { id: "iddaa", label: "İddaa" },
+                  { id: "international", label: "Uluslararası" },
+                ] as const
+              ).map((b) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  onClick={() => changeBookie(b.id)}
+                  className={`rounded-lg px-2.5 py-1.5 font-bold transition ${
+                    bookie === b.id ? "bg-cyan-500 text-slate-950" : "text-slate-400 hover:text-white"
+                  }`}
+                >
+                  {b.label}
+                </button>
+              ))}
+            </div>
             <button
               onClick={() => {
                 setResult(null);
@@ -269,6 +320,7 @@ export default function Dashboard() {
               <AnalysisView result={result} onToggleMissing={handleToggleMissing} />
             ) : (
               <CouponScanner
+                bookie={bookie}
                 onSelectMatch={(homeId, awayId, fixtureId) => {
                   setSelectedFixture(fixtureId);
                   analyze(homeId, awayId, fixtureId);

@@ -110,6 +110,8 @@ export interface OutcomeSelection {
   samples: Array<{ hit: boolean; w: number; top: boolean }>;
 }
 
+export type BookmakerProfile = "iddaa" | "international";
+
 export interface MatchOdds {
   provider: string;
   homeWin?: number;

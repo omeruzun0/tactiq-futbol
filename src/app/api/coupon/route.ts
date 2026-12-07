@@ -32,6 +32,7 @@ export async function GET(req: NextRequest) {
   const minOdds = Math.min(3.0, Math.max(1.15, Number(sp.get("minOdds") || 1.35)));
   const legs = Math.min(8, Math.max(2, Number(sp.get("legs") || 4)));
   const mode = (sp.get("mode") || "all") as "all" | "real_odds" | "stats";
+  const bookie = sp.get("bookie") === "international" ? "international" : "iddaa";
 
   const store = loadStore();
   const ds = getDataset();
@@ -84,6 +85,7 @@ export async function GET(req: NextRequest) {
         maxOdds: 2.6,
         odds,
         mode,
+        bookie,
       });
 
       if (picks.length === 0) continue;

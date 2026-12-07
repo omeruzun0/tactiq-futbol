@@ -75,9 +75,17 @@ function BetChecker({ families }: { families: CountFamily[] }) {
   const [line, setLine] = useState<number>(fam ? Math.max(0.5, Math.round(fam.mean) - 0.5) : 0.5);
   const [lineText, setLineText] = useState<string>(String(fam ? Math.max(0.5, Math.round(fam.mean) - 0.5) : 0.5));
   const [dir, setDir] = useState<"over" | "under">("over");
+  const [siteOddsText, setSiteOddsText] = useState<string>("");
 
   if (!fam) return null;
-  const pick = evaluateCountLine(fam, line, dir);
+  const basePick = evaluateCountLine(fam, line, dir);
+  const parsedSiteOdds = parseFloat(siteOddsText.replace(",", "."));
+  const hasSiteOdds = Number.isFinite(parsedSiteOdds) && parsedSiteOdds > 1.01;
+  const impliedPct = hasSiteOdds ? (100 / parsedSiteOdds) : null;
+  const edge = impliedPct !== null ? Math.round((basePick.probability - impliedPct) * 10) / 10 : null;
+  const pick: EvaluatedPick = hasSiteOdds
+    ? { ...basePick, bookOdds: parsedSiteOdds, bookProvider: "Sitedeki Oran", valueEdge: edge ?? undefined }
+    : basePick;
 
   const applyLine = (next: number) => {
     const safe = Math.max(0.5, Math.floor(next) + 0.5);
@@ -165,23 +173,62 @@ function BetChecker({ families }: { families: CountFamily[] }) {
         </div>
       </div>
 
-      {/* Hızlı barem butonları */}
-      <div className="mt-2 flex flex-wrap gap-1.5">
-        {fam.lines.map((l) => (
-          <button
-            key={l}
-            type="button"
-            onClick={() => applyLine(l)}
-            className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
-              l === line
-                ? "bg-cyan-500 text-slate-950"
-                : "border border-slate-800 bg-slate-900/80 text-slate-300 hover:border-slate-700"
-            }`}
-          >
-            {fmtLine(l)}
-          </button>
-        ))}
+      {/* Hızlı barem butonları + Sitedeki Oran girişi */}
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-1.5">
+          {fam.lines.map((l) => (
+            <button
+              key={l}
+              type="button"
+              onClick={() => applyLine(l)}
+              className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                l === line
+                  ? "bg-cyan-500 text-slate-950"
+                  : "border border-slate-800 bg-slate-900/80 text-slate-300 hover:border-slate-700"
+              }`}
+            >
+              {fmtLine(l)}
+            </button>
+          ))}
+        </div>
+        <div className="flex items-center gap-1.5">
+          <span className="text-[11px] text-slate-400">Sitedeki oran:</span>
+          <input
+            type="text"
+            inputMode="decimal"
+            value={siteOddsText}
+            onChange={(e) => setSiteOddsText(e.target.value)}
+            placeholder="ör. 1.54"
+            className="w-24 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs font-bold text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+          />
+        </div>
       </div>
+
+      {hasSiteOdds && edge !== null && (
+        <div
+          className={`mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+            edge >= 3 && pick.confidence >= 60
+              ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-200"
+              : edge >= 0
+              ? "border-amber-500/40 bg-amber-500/10 text-amber-200"
+              : "border-rose-500/40 bg-rose-500/10 text-rose-200"
+          }`}
+        >
+          <span className="font-extrabold">
+            {edge >= 3 && pick.confidence >= 60
+              ? "OYNA — Değerli ve Güvenilir"
+              : edge >= 0
+              ? "DEĞERLİ — Orta Risk"
+              : pick.confidence >= 70
+              ? "GÜVENİLİR AMA ORAN DÜŞÜK"
+              : "UZAK DUR — Oran Kurtarmıyor"}
+          </span>
+          <span>
+            Model: <strong>%{pick.probability.toFixed(1)}</strong> | Oran eşiği: <strong>%{impliedPct!.toFixed(1)}</strong> ({edge >= 0 ? "+" : ""}
+            {edge.toFixed(1)}%)
+          </span>
+        </div>
+      )}
 
       <div className="mt-3">
         <PickCard pick={pick} />

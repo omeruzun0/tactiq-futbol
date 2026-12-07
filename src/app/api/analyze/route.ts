@@ -30,12 +30,15 @@ export async function GET(req: NextRequest) {
       .map((x) => Number(x.trim()))
       .filter((n) => Number.isFinite(n) && n > 0);
 
+    const bookie = sp.get("bookie") === "international" ? "international" : "iddaa";
+
     const result = analyzeMatch(home, away, {
       fixtureId,
       leagueId: sp.get("league") ? Number(sp.get("league")) : undefined,
       referee: sp.get("referee") || undefined,
       missingPlayerIds,
       odds,
+      bookie,
     });
     return NextResponse.json(result);
   } catch (err) {
