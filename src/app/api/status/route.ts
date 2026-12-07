@@ -45,6 +45,8 @@ export async function GET() {
     source: cfg.source,
     hasKey: Boolean(cfg.apiKey),
     keyPreview: cfg.apiKey ? `${cfg.apiKey.slice(0, 4)}••••${cfg.apiKey.slice(-3)}` : null,
+    hasOddsKey: Boolean(cfg.oddsApiKey),
+    oddsKeyPreview: cfg.oddsApiKey ? `${cfg.oddsApiKey.slice(0, 4)}••••${cfg.oddsApiKey.slice(-3)}` : null,
     season: store.season,
     leagues: perLeague,
     totals: {

@@ -7,6 +7,8 @@ export interface StatusData {
   source: "espn" | "apifootball";
   hasKey: boolean;
   keyPreview: string | null;
+  hasOddsKey?: boolean;
+  oddsKeyPreview?: string | null;
   season: number;
   leagues: Array<{ id: number; name: string; enabled: boolean; finished: number; withStats: number }>;
   totals: { fixtures: number; finished: number; withStats: number };
@@ -36,6 +38,7 @@ export default function SettingsModal({
 }) {
   const [source, setSource] = useState<"espn" | "apifootball">("espn");
   const [apiKey, setApiKey] = useState("");
+  const [oddsApiKey, setOddsApiKey] = useState("");
   const [leagues, setLeagues] = useState<number[]>([]);
   const [saving, setSaving] = useState(false);
 
@@ -57,10 +60,17 @@ export default function SettingsModal({
         body: JSON.stringify(
           action === "sync"
             ? { action }
-            : { action, source, apiKey: apiKey || undefined, leagues }
+            : {
+                action,
+                source,
+                apiKey: apiKey || undefined,
+                oddsApiKey: oddsApiKey || undefined,
+                leagues,
+              }
         ),
       });
       setApiKey("");
+      setOddsApiKey("");
       onSaved();
     } finally {
       setSaving(false);
@@ -139,6 +149,41 @@ export default function SettingsModal({
               />
             </div>
           )}
+
+          {/* The Odds API (1xBet / Melbet Gerçek Oranları) */}
+          <div className="rounded-xl border border-cyan-500/30 bg-cyan-950/15 p-4">
+            <label className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-cyan-300">
+              <KeyRound className="h-3.5 w-3.5 text-cyan-400" />
+              Canlı Oran Kaynağı — The Odds API (1xBet / Melbet)
+              {status?.oddsKeyPreview && (
+                <span className="ml-auto font-mono text-[11px] text-emerald-400">
+                  Aktif: {status.oddsKeyPreview}
+                </span>
+              )}
+            </label>
+            <input
+              type="password"
+              value={oddsApiKey}
+              onChange={(e) => setOddsApiKey(e.target.value)}
+              placeholder={
+                status?.hasOddsKey
+                  ? "Değiştirmek için yeni The Odds API anahtarı girin"
+                  : "Ücretsiz the-odds-api.com anahtarınızı yapıştırın (ayda 500 istek ücretsiz)"
+              }
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-cyan-500 focus:outline-none"
+            />
+            <p className="mt-1.5 text-[11px] text-slate-400">
+              <a
+                href="https://the-odds-api.com"
+                target="_blank"
+                rel="noreferrer"
+                className="text-cyan-400 underline"
+              >
+                the-odds-api.com
+              </a>{" "}
+              ücretsiz anahtarını girdiğinizde 1xBet (Melbet ile aynı altyapı) ve Avrupa piyasası gerçek oranları çekilir; 30 dk önbelleklendiği için kota tüm ay yeter.
+            </p>
+          </div>
 
           <div>
             <div className="mb-2 text-xs font-semibold text-slate-300">

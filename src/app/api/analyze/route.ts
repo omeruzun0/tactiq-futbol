@@ -21,7 +21,7 @@ export async function GET(req: NextRequest) {
     // Oyuncu verisi ve (yaklaşan maçsa) gerçek piyasa oranlarını paralel çek
     const [, odds] = await Promise.all([
       ensurePlayersForTeams([home, away], 6),
-      fx ? fetchFixtureOdds(fx.leagueId, fx.id) : Promise.resolve(null),
+      fx ? fetchFixtureOdds(fx.leagueId, fx.id, fx.home.name, fx.away.name) : Promise.resolve(null),
     ]);
 
     const missingRaw = sp.get("missing") || "";

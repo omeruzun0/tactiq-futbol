@@ -61,7 +61,7 @@ export async function GET(req: NextRequest) {
     Array.from({ length: Math.min(6, upcoming.length) }, async () => {
       while (idx < upcoming.length) {
         const fx = upcoming[idx++];
-        const o = await fetchFixtureOdds(fx.leagueId, fx.id);
+        const o = await fetchFixtureOdds(fx.leagueId, fx.id, fx.home.name, fx.away.name);
         oddsMap.set(fx.id, o);
       }
     })
