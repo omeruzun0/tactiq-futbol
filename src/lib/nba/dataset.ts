@@ -260,6 +260,10 @@ const STAT_STYLE_WEIGHTS: Record<NbaStatKey, Partial<Record<NbaStyleKey, number>
   pts: { pace: 2.2, drtg: 2.2, threeRate: 1.1, paintShare: 1.1, tovForced: 1.0, fastBreakShare: 0.8 },
   reb: { pace: 1.8, rebRate: 2.5, threeRate: 1.5, paintShare: 1.3, drtg: 1.0 },
   ast: { pace: 2.0, drtg: 1.8, tovForced: 1.8, threeRate: 1.1, paintShare: 1.1 },
+  pra: { pace: 2.2, drtg: 2.0, rebRate: 1.6, tovForced: 1.2, threeRate: 1.1, paintShare: 1.1 },
+  pr: { pace: 2.1, drtg: 2.0, rebRate: 2.0, paintShare: 1.3, threeRate: 1.2 },
+  pa: { pace: 2.2, drtg: 2.1, tovForced: 1.5, threeRate: 1.1, fastBreakShare: 0.9 },
+  ra: { pace: 1.9, rebRate: 2.2, tovForced: 1.5, drtg: 1.3, threeRate: 1.2 },
 };
 
 /** İki NBA takımının belirli bir oyuncu metriği açısından oyun tarzı benzerliği (0..1) */

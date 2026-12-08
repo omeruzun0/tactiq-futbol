@@ -61,6 +61,10 @@ const MARKET_MAP: Record<string, NbaStatKey> = {
   player_points: "pts",
   player_rebounds: "reb",
   player_assists: "ast",
+  player_points_rebounds_assists: "pra",
+  player_points_rebounds: "pr",
+  player_points_assists: "pa",
+  player_rebounds_assists: "ra",
 };
 
 const PREFERRED_BOOKS = ["draftkings", "fanduel", "betmgm", "caesars", "betrivers"];
@@ -92,7 +96,7 @@ export async function fetchNbaPlayerProps(
     const qs = new URLSearchParams({
       apiKey,
       regions: "us",
-      markets: "player_points,player_rebounds,player_assists",
+      markets: Object.keys(MARKET_MAP).join(","),
       oddsFormat: "decimal",
     });
     const res = await fetch(`${BASE}/events/${ev.id}/odds?${qs}`, { cache: "no-store" });

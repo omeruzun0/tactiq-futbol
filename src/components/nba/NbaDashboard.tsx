@@ -165,18 +165,28 @@ function PlayerDetailCard({ player }: { player: NbaPlayerAnalysis }) {
           </p>
         </div>
 
-        {/* Sayı / Ribaund / Asist geçişi */}
-        <div className="inline-flex rounded-xl border border-slate-800 bg-slate-900 p-1 text-xs">
-          {(["pts", "reb", "ast"] as NbaStatKey[]).map((k) => (
+        {/* Sayı / Ribaund / Asist + Kombo Pazarlar */}
+        <div className="flex flex-wrap gap-1 rounded-xl border border-slate-800 bg-slate-900 p-1 text-xs">
+          {(
+            [
+              { k: "pts", short: "Sayı" },
+              { k: "reb", short: "Rib" },
+              { k: "ast", short: "Ast" },
+              { k: "pra", short: "S+R+A" },
+              { k: "pr", short: "S+R" },
+              { k: "pa", short: "S+A" },
+              { k: "ra", short: "R+A" },
+            ] as Array<{ k: NbaStatKey; short: string }>
+          ).map(({ k, short }) => (
             <button
               key={k}
               type="button"
               onClick={() => setStat(k)}
-              className={`rounded-lg px-3 py-1.5 font-bold transition ${
+              className={`rounded-lg px-2.5 py-1.5 font-bold transition ${
                 stat === k ? "bg-orange-500 text-slate-950" : "text-slate-300 hover:text-white"
               }`}
             >
-              {player.props[k].statLabel} ({player.props[k].projected})
+              {short} ({player.props[k].projected})
             </button>
           ))}
         </div>
@@ -330,6 +340,9 @@ function PlayerDetailCard({ player }: { player: NbaPlayerAnalysis }) {
                 <th className="px-2 py-1.5 text-right">Sayı</th>
                 <th className="px-2 py-1.5 text-right">Rib</th>
                 <th className="px-2 py-1.5 text-right">Ast</th>
+                {(stat === "pra" || stat === "pr" || stat === "pa" || stat === "ra") && (
+                  <th className="px-2 py-1.5 text-right text-orange-300">{prop.statLabel}</th>
+                )}
               </tr>
             </thead>
             <tbody>
@@ -346,6 +359,11 @@ function PlayerDetailCard({ player }: { player: NbaPlayerAnalysis }) {
                   <td className={`px-2 py-1.5 text-right font-bold ${stat === "pts" ? (check(l.pts) ? "text-emerald-400" : "text-rose-400") : "text-white"}`}>{l.pts}</td>
                   <td className={`px-2 py-1.5 text-right font-bold ${stat === "reb" ? (check(l.reb) ? "text-emerald-400" : "text-rose-400") : "text-white"}`}>{l.reb}</td>
                   <td className={`px-2 py-1.5 text-right font-bold ${stat === "ast" ? (check(l.ast) ? "text-emerald-400" : "text-rose-400") : "text-white"}`}>{l.ast}</td>
+                  {(stat === "pra" || stat === "pr" || stat === "pa" || stat === "ra") && (
+                    <td className={`px-2 py-1.5 text-right font-extrabold ${check(l[stat]) ? "text-emerald-400" : "text-rose-400"}`}>
+                      {l[stat]}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -717,6 +735,10 @@ export default function NbaDashboard() {
                         { id: "pts", label: "Sayı" },
                         { id: "reb", label: "Ribaund" },
                         { id: "ast", label: "Asist" },
+                        { id: "pra", label: "Sayı+Rib+Ast" },
+                        { id: "pr", label: "Sayı+Ribaund" },
+                        { id: "pa", label: "Sayı+Asist" },
+                        { id: "ra", label: "Ribaund+Asist" },
                       ] as const
                     ).map((f) => (
                       <button
@@ -889,7 +911,7 @@ export default function NbaDashboard() {
                                   <td className="py-1 font-bold text-slate-300">
                                     {pos === "G" ? "Guard (G)" : pos === "F" ? "Forvet (F)" : "Pivot (C)"}
                                   </td>
-                                  {(["pts", "reb", "ast"] as NbaStatKey[]).map((k) => {
+                                  {(["pts", "reb", "ast"] as const).map((k) => {
                                     const v = t.dvp[pos][k];
                                     return (
                                       <td
@@ -951,7 +973,7 @@ export default function NbaDashboard() {
                   <div>
                     <h2 className="flex items-center gap-2 text-base font-extrabold text-white">
                       <Flame className="h-5 w-5 text-orange-400" />
-                      Günün En Güçlü NBA Oyuncu Tahminleri (Sayı • Ribaund • Asist)
+                      Günün En Güçlü NBA Oyuncu Tahminleri (Sayı • Ribaund • Asist • Kombolar)
                     </h2>
                     <p className="mt-0.5 text-xs text-slate-400">
                       Tempo, hücum/savunma verimliliği, mevki bazlı savunma (DvP), benzer rakipler ve Son 5/10 performansı tarar.
@@ -982,10 +1004,14 @@ export default function NbaDashboard() {
                 <div className="mt-3 flex flex-wrap gap-1.5">
                   {(
                     [
-                      { id: "all", label: "Tümü (Sayı + Rib + Ast)" },
-                      { id: "pts", label: "Sadece Sayı" },
-                      { id: "reb", label: "Sadece Ribaund" },
-                      { id: "ast", label: "Sadece Asist" },
+                      { id: "all", label: "Tümü" },
+                      { id: "pts", label: "Sayı" },
+                      { id: "reb", label: "Ribaund" },
+                      { id: "ast", label: "Asist" },
+                      { id: "pra", label: "Sayı+Rib+Ast" },
+                      { id: "pr", label: "Sayı+Ribaund" },
+                      { id: "pa", label: "Sayı+Asist" },
+                      { id: "ra", label: "Ribaund+Asist" },
                     ] as const
                   ).map((f) => (
                     <button

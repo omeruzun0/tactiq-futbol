@@ -1,4 +1,4 @@
-export type NbaStatKey = "pts" | "reb" | "ast";
+export type NbaStatKey = "pts" | "reb" | "ast" | "pra" | "pr" | "pa" | "ra";
 export type NbaPosGroup = "G" | "F" | "C";
 
 export interface NbaTeamRef {
@@ -137,6 +137,10 @@ export interface NbaPlayerGameLog {
   pts: number;
   reb: number;
   ast: number;
+  pra: number;
+  pr: number;
+  pa: number;
+  ra: number;
   similarity: number; // 0-100 (bugünkü rakibe oyun tarzı benzerliği)
 }
 
