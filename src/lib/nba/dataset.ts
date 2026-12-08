@@ -1,5 +1,6 @@
 import { loadNbaStore } from "./store";
 import {
+  BasketLeague,
   NBA_STYLE_LABELS,
   NbaPlayerBox,
   NbaPosGroup,
@@ -33,32 +34,34 @@ export interface NbaTeamAgg {
   name: string;
   abbr: string;
   logo?: string;
-  matches: NbaTeamMatch[]; // eskiden yeniye
+  matches: NbaTeamMatch[];
   rawStyle: Partial<Record<NbaStyleKey, number>>;
   zStyle: Partial<Record<NbaStyleKey, number>>;
   pctStyle: Partial<Record<NbaStyleKey, number>>;
   pace: number;
   ortg: number;
   drtg: number;
-  /** Rakip mevkilere dakika başına verilen üretim çarpanı (1.00 = lig ort.) */
-  dvp: Record<NbaPosGroup, { pts: number; reb: number; ast: number }>;
+  dvp: Record<NbaPosGroup, { pts: number; reb: number; ast: number; tpm: number }>;
 }
 
 export interface NbaDataset {
+  league: BasketLeague;
   builtFrom: number;
   teams: Map<number, NbaTeamAgg>;
   games: Record<string, NbaStoredGame>;
   leaguePace: number;
 }
 
-type G = typeof globalThis & { __nbaDataset?: NbaDataset };
+type G = typeof globalThis & { __basketDatasets?: Partial<Record<BasketLeague, NbaDataset>> };
 const g = globalThis as G;
+if (!g.__basketDatasets) g.__basketDatasets = {};
 
-export function getNbaDataset(): NbaDataset {
-  const store = loadNbaStore();
-  if (g.__nbaDataset && g.__nbaDataset.builtFrom === store.updatedAt) return g.__nbaDataset;
-  const ds = buildNbaDataset(store);
-  g.__nbaDataset = ds;
+export function getNbaDataset(league: BasketLeague = "nba"): NbaDataset {
+  const store = loadNbaStore(league);
+  const existing = g.__basketDatasets![league];
+  if (existing && existing.builtFrom === store.updatedAt) return existing;
+  const ds = buildNbaDataset(store, league);
+  g.__basketDatasets![league] = ds;
   return ds;
 }
 
@@ -66,8 +69,9 @@ function mean(a: number[]): number {
   return a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
 }
 
-function buildNbaDataset(store: NbaStoreData): NbaDataset {
+function buildNbaDataset(store: NbaStoreData, league: BasketLeague): NbaDataset {
   const teams = new Map<number, NbaTeamAgg>();
+  const defaultPace = league === "euroleague" ? 72 : 99;
   const ensure = (ref: { id: number; name: string; abbr: string; logo?: string }) => {
     let t = teams.get(ref.id);
     if (!t) {
@@ -80,13 +84,13 @@ function buildNbaDataset(store: NbaStoreData): NbaDataset {
         rawStyle: {},
         zStyle: {},
         pctStyle: {},
-        pace: 99,
-        ortg: 114,
-        drtg: 114,
+        pace: defaultPace,
+        ortg: 112,
+        drtg: 112,
         dvp: {
-          G: { pts: 1, reb: 1, ast: 1 },
-          F: { pts: 1, reb: 1, ast: 1 },
-          C: { pts: 1, reb: 1, ast: 1 },
+          G: { pts: 1, reb: 1, ast: 1, tpm: 1 },
+          F: { pts: 1, reb: 1, ast: 1, tpm: 1 },
+          C: { pts: 1, reb: 1, ast: 1, tpm: 1 },
         },
       };
       teams.set(ref.id, t);
@@ -138,7 +142,6 @@ function buildNbaDataset(store: NbaStoreData): NbaDataset {
     });
   }
 
-  // 1) Takım bazlı 9 boyutlu oyun tarzı ham değerleri
   const allPaces: number[] = [];
   for (const t of teams.values()) {
     const withSt = t.matches.filter((m) => m.st && m.oppSt);
@@ -171,9 +174,8 @@ function buildNbaDataset(store: NbaStoreData): NbaDataset {
     };
   }
 
-  const leaguePace = allPaces.length ? mean(allPaces) : 99;
+  const leaguePace = allPaces.length ? mean(allPaces) : defaultPace;
 
-  // 2) Z-skor & 0-100 yüzdelik dilimler
   const styleKeys = Object.keys(NBA_STYLE_LABELS) as NbaStyleKey[];
   for (const k of styleKeys) {
     const vals = [...teams.values()]
@@ -189,27 +191,26 @@ function buildNbaDataset(store: NbaStoreData): NbaDataset {
       t.zStyle[k] = (v - mu) / sd;
       const below = sorted.filter((x) => x < v).length;
       const eq = sorted.filter((x) => x === v).length;
-      // drtg için düşük sayı = daha iyi savunma; ama burada ham değerin dilimi tutulur
       t.pctStyle[k] = Math.round(((below + eq / 2) / sorted.length) * 100);
     }
   }
 
-  // 3) Mevki Bazlı Savunma (DvP — Defense vs. Position): 36 dk başına verilen PTS/REB/AST
-  const lgDvp: Record<NbaPosGroup, { min: number; pts: number; reb: number; ast: number }> = {
-    G: { min: 0, pts: 0, reb: 0, ast: 0 },
-    F: { min: 0, pts: 0, reb: 0, ast: 0 },
-    C: { min: 0, pts: 0, reb: 0, ast: 0 },
+  // Mevki Bazlı Savunma (DvP): PTS, REB, AST, 3PT (tpm)
+  const lgDvp: Record<NbaPosGroup, { min: number; pts: number; reb: number; ast: number; tpm: number }> = {
+    G: { min: 0, pts: 0, reb: 0, ast: 0, tpm: 0 },
+    F: { min: 0, pts: 0, reb: 0, ast: 0, tpm: 0 },
+    C: { min: 0, pts: 0, reb: 0, ast: 0, tpm: 0 },
   };
   const teamDvpRaw = new Map<
     number,
-    Record<NbaPosGroup, { min: number; pts: number; reb: number; ast: number; games: number }>
+    Record<NbaPosGroup, { min: number; pts: number; reb: number; ast: number; tpm: number; games: number }>
   >();
 
   for (const t of teams.values()) {
     const acc = {
-      G: { min: 0, pts: 0, reb: 0, ast: 0, games: 0 },
-      F: { min: 0, pts: 0, reb: 0, ast: 0, games: 0 },
-      C: { min: 0, pts: 0, reb: 0, ast: 0, games: 0 },
+      G: { min: 0, pts: 0, reb: 0, ast: 0, tpm: 0, games: 0 },
+      F: { min: 0, pts: 0, reb: 0, ast: 0, tpm: 0, games: 0 },
+      C: { min: 0, pts: 0, reb: 0, ast: 0, tpm: 0, games: 0 },
     };
     for (const m of t.matches) {
       if (!m.oppPlayers.length) continue;
@@ -218,14 +219,17 @@ function buildNbaDataset(store: NbaStoreData): NbaDataset {
       acc.C.games++;
       for (const p of m.oppPlayers) {
         if (p.min < 5) continue;
+        const tpm = p.tpm ?? 0;
         acc[p.pos].min += p.min;
         acc[p.pos].pts += p.pts;
         acc[p.pos].reb += p.reb;
         acc[p.pos].ast += p.ast;
+        acc[p.pos].tpm += tpm;
         lgDvp[p.pos].min += p.min;
         lgDvp[p.pos].pts += p.pts;
         lgDvp[p.pos].reb += p.reb;
         lgDvp[p.pos].ast += p.ast;
+        lgDvp[p.pos].tpm += tpm;
       }
     }
     teamDvpRaw.set(t.id, acc);
@@ -238,35 +242,33 @@ function buildNbaDataset(store: NbaStoreData): NbaDataset {
     for (const pos of POSITIONS) {
       const lg = lgDvp[pos];
       const tr = raw[pos];
-      if (lg.min < 100 || tr.min < 60) continue;
-      const lgPts = lg.pts / lg.min;
-      const lgReb = lg.reb / lg.min;
-      const lgAst = lg.ast / lg.min;
+      if (lg.min < 80 || tr.min < 40) continue;
       const n = tr.games;
-      // Küçük örneklemde 1.00'a doğru yumuşatma (shrinkage k=8)
       const shrink = (ratio: number) => Math.round(((n * ratio + 8 * 1) / (n + 8)) * 1000) / 1000;
+      const lgTpm = lg.tpm / lg.min;
       t.dvp[pos] = {
-        pts: shrink(tr.pts / tr.min / lgPts),
-        reb: shrink(tr.reb / tr.min / lgReb),
-        ast: shrink(tr.ast / tr.min / lgAst),
+        pts: shrink(tr.pts / tr.min / (lg.pts / lg.min)),
+        reb: shrink(tr.reb / tr.min / (lg.reb / lg.min)),
+        ast: shrink(tr.ast / tr.min / (lg.ast / lg.min)),
+        tpm: lgTpm > 0 ? shrink(tr.tpm / tr.min / lgTpm) : 1,
       };
     }
   }
 
-  return { builtFrom: store.updatedAt, teams, games: store.games, leaguePace };
+  return { league, builtFrom: store.updatedAt, teams, games: store.games, leaguePace };
 }
 
 const STAT_STYLE_WEIGHTS: Record<NbaStatKey, Partial<Record<NbaStyleKey, number>>> = {
   pts: { pace: 2.2, drtg: 2.2, threeRate: 1.1, paintShare: 1.1, tovForced: 1.0, fastBreakShare: 0.8 },
   reb: { pace: 1.8, rebRate: 2.5, threeRate: 1.5, paintShare: 1.3, drtg: 1.0 },
   ast: { pace: 2.0, drtg: 1.8, tovForced: 1.8, threeRate: 1.1, paintShare: 1.1 },
+  tpm: { pace: 1.9, drtg: 1.8, threeRate: 2.4, paintShare: 1.2, tovForced: 1.0 },
   pra: { pace: 2.2, drtg: 2.0, rebRate: 1.6, tovForced: 1.2, threeRate: 1.1, paintShare: 1.1 },
   pr: { pace: 2.1, drtg: 2.0, rebRate: 2.0, paintShare: 1.3, threeRate: 1.2 },
   pa: { pace: 2.2, drtg: 2.1, tovForced: 1.5, threeRate: 1.1, fastBreakShare: 0.9 },
   ra: { pace: 1.9, rebRate: 2.2, tovForced: 1.5, drtg: 1.3, threeRate: 1.2 },
 };
 
-/** İki NBA takımının belirli bir oyuncu metriği açısından oyun tarzı benzerliği (0..1) */
 export function nbaStyleSimilarity(
   ds: NbaDataset,
   oppAId: number,
@@ -295,8 +297,7 @@ export function nbaStyleSimilarity(
 export function isBackToBack(team: NbaTeamAgg, gameTs: number): boolean {
   const prev = team.matches.filter((m) => m.ts < gameTs - 2 * 3600000).pop();
   if (!prev) return false;
-  const hours = (gameTs - prev.ts) / 3600000;
-  return hours <= 30;
+  return (gameTs - prev.ts) / 3600000 <= 30;
 }
 
 export function nbaStyleLabel(t: NbaTeamAgg): string {
@@ -310,7 +311,7 @@ export function nbaStyleLabel(t: NbaTeamAgg): string {
   if ((z.paintShare ?? 0) > 0.75) tags.push("boyalı alan odaklı");
   if ((z.rebRate ?? 0) > 0.75) tags.push("güçlü ribaund");
   if ((z.tovForced ?? 0) > 0.75) tags.push("baskılı savunma");
-  return tags.length ? tags.join(", ") : "Dengeli NBA profili";
+  return tags.length ? tags.join(", ") : "Dengeli profil";
 }
 
 export function teamProfileView(t: NbaTeamAgg, gameTs: number): NbaTeamProfileView {

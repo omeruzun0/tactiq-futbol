@@ -1,6 +1,7 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { loadNbaStore } from "@/lib/nba/store";
 import { getNbaSyncState, startNbaSync } from "@/lib/nba/sync";
+import { BasketLeague } from "@/lib/nba/types";
 
 export const dynamic = "force-dynamic";
 
@@ -12,13 +13,18 @@ function lastNineAmTrMs(now = new Date()): number {
   return target.getTime();
 }
 
-export async function GET() {
-  const store = loadNbaStore();
-  const sync = getNbaSyncState();
+function parseLeague(req: NextRequest): BasketLeague {
+  return req.nextUrl.searchParams.get("league") === "euroleague" ? "euroleague" : "nba";
+}
+
+export async function GET(req: NextRequest) {
+  const league = parseLeague(req);
+  const store = loadNbaStore(league);
+  const sync = getNbaSyncState(league);
 
   if (!sync.running && sync.phase !== "error") {
     const last = store.lastSync ? Date.parse(store.lastSync) : 0;
-    if (last < lastNineAmTrMs()) startNbaSync();
+    if (last < lastNineAmTrMs()) startNbaSync(league);
   }
 
   const all = Object.values(store.games);
@@ -26,6 +32,7 @@ export async function GET() {
   const withBox = finished.filter((g) => g.players);
 
   return NextResponse.json({
+    league,
     season: store.season,
     totals: {
       games: all.length,
@@ -33,11 +40,12 @@ export async function GET() {
       withBoxscore: withBox.length,
     },
     lastSync: store.lastSync ?? null,
-    sync: getNbaSyncState(),
+    sync: getNbaSyncState(league),
   });
 }
 
-export async function POST() {
-  const sync = startNbaSync();
-  return NextResponse.json({ ok: true, sync });
+export async function POST(req: NextRequest) {
+  const league = parseLeague(req);
+  const sync = startNbaSync(league);
+  return NextResponse.json({ ok: true, league, sync });
 }

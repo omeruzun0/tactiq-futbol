@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import {
+  BasketLeague,
   NBA_STYLE_LABELS,
   NbaGameAnalysis,
   NbaPlayerAnalysis,
@@ -129,7 +130,7 @@ function PlayerDetailCard({ player }: { player: NbaPlayerAnalysis }) {
   }, [player.id, stat, player.props]);
 
   // Kullanıcının girdiği Stake/Melbet baremine göre anlık olasılık & L5/L10/Benzer isabet
-  const safeStd = Math.max(1.25, prop.stdDev);
+  const safeStd = Math.max(stat === "tpm" ? 0.7 : 1.25, prop.stdDev);
   const pOver = Math.min(0.95, Math.max(0.05, 1 - normalCdf((customLine - prop.projected) / safeStd)));
   const probPct = Math.round((customDir === "over" ? pOver : 1 - pOver) * 1000) / 10;
   const check = (v: number) => (customDir === "over" ? v > customLine : v < customLine);
@@ -165,13 +166,14 @@ function PlayerDetailCard({ player }: { player: NbaPlayerAnalysis }) {
           </p>
         </div>
 
-        {/* Sayı / Ribaund / Asist + Kombo Pazarlar */}
+        {/* Sayı / Ribaund / Asist / 3PT + Kombo Pazarlar */}
         <div className="flex flex-wrap gap-1 rounded-xl border border-slate-800 bg-slate-900 p-1 text-xs">
           {(
             [
               { k: "pts", short: "Sayı" },
               { k: "reb", short: "Rib" },
               { k: "ast", short: "Ast" },
+              { k: "tpm", short: "3PT" },
               { k: "pra", short: "S+R+A" },
               { k: "pr", short: "S+R" },
               { k: "pa", short: "S+A" },
@@ -198,7 +200,9 @@ function PlayerDetailCard({ player }: { player: NbaPlayerAnalysis }) {
           <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-2.5">
             <div className="text-[10px] text-emerald-300">Model Projeksiyonu</div>
             <div className="text-xl font-black text-white">{prop.projected}</div>
-            <div className="text-[10px] text-slate-400">Sezon: {prop.seasonAvg}</div>
+            <div className="text-[10px] text-slate-400">
+              Sezon: {prop.seasonAvg} • Ev: {prop.homeAvg ?? "-"} / Dep: {prop.awayAvg ?? "-"}
+            </div>
           </div>
           <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-2.5">
             <div className="text-[10px] text-slate-400">Son 5 / Son 10</div>
@@ -206,7 +210,10 @@ function PlayerDetailCard({ player }: { player: NbaPlayerAnalysis }) {
               {prop.l5Avg} <span className="text-xs text-slate-500">/ {prop.l10Avg}</span>
             </div>
             <div className="text-[10px] text-cyan-300">
-              Benzer rakipler: {prop.similarAvg ?? "-"}
+              Benzer: {prop.similarAvg ?? "-"}
+              {prop.h2hValues && prop.h2hValues.length > 0 && (
+                <span className="text-amber-300"> • H2H: {prop.h2hAvg} ({prop.h2hValues.join(",")})</span>
+              )}
             </div>
           </div>
         </div>
@@ -340,6 +347,7 @@ function PlayerDetailCard({ player }: { player: NbaPlayerAnalysis }) {
                 <th className="px-2 py-1.5 text-right">Sayı</th>
                 <th className="px-2 py-1.5 text-right">Rib</th>
                 <th className="px-2 py-1.5 text-right">Ast</th>
+                <th className="px-2 py-1.5 text-right">3PT</th>
                 {(stat === "pra" || stat === "pr" || stat === "pa" || stat === "ra") && (
                   <th className="px-2 py-1.5 text-right text-orange-300">{prop.statLabel}</th>
                 )}
@@ -359,6 +367,7 @@ function PlayerDetailCard({ player }: { player: NbaPlayerAnalysis }) {
                   <td className={`px-2 py-1.5 text-right font-bold ${stat === "pts" ? (check(l.pts) ? "text-emerald-400" : "text-rose-400") : "text-white"}`}>{l.pts}</td>
                   <td className={`px-2 py-1.5 text-right font-bold ${stat === "reb" ? (check(l.reb) ? "text-emerald-400" : "text-rose-400") : "text-white"}`}>{l.reb}</td>
                   <td className={`px-2 py-1.5 text-right font-bold ${stat === "ast" ? (check(l.ast) ? "text-emerald-400" : "text-rose-400") : "text-white"}`}>{l.ast}</td>
+                  <td className={`px-2 py-1.5 text-right font-bold ${stat === "tpm" ? (check(l.tpm) ? "text-emerald-400" : "text-rose-400") : "text-white"}`}>{l.tpm}</td>
                   {(stat === "pra" || stat === "pr" || stat === "pa" || stat === "ra") && (
                     <td className={`px-2 py-1.5 text-right font-extrabold ${check(l[stat]) ? "text-emerald-400" : "text-rose-400"}`}>
                       {l[stat]}
@@ -374,7 +383,10 @@ function PlayerDetailCard({ player }: { player: NbaPlayerAnalysis }) {
   );
 }
 
-export default function NbaDashboard() {
+export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague }) {
+  const isEuro = league === "euroleague";
+  const leagueTitle = isEuro ? "EuroLeague" : "NBA";
+
   const [status, setStatus] = useState<NbaStatus | null>(null);
   const [games, setGames] = useState<NbaCatalogGame[]>([]);
   const [selectedGameId, setSelectedGameId] = useState<number | null>(null);
@@ -384,40 +396,51 @@ export default function NbaDashboard() {
   const [statFilter, setStatFilter] = useState<"all" | NbaStatKey>("all");
   const [loadingGame, setLoadingGame] = useState(false);
 
-  // Günün NBA Kuponu & Tarayıcı
+  // Günün Oyuncu Kuponu & Tarayıcı
   const [daily, setDaily] = useState<NbaPicksResponse | null>(null);
   const [loadingDaily, setLoadingDaily] = useState(false);
   const [dailyStat, setDailyStat] = useState<"all" | NbaStatKey>("all");
 
   const loadStatus = useCallback(async () => {
-    const r = await fetch("/api/nba/status");
+    const r = await fetch(`/api/nba/status?league=${league}`);
     const d = (await r.json()) as NbaStatus;
     setStatus(d);
     return d;
-  }, []);
+  }, [league]);
 
   const loadCatalog = useCallback(async () => {
-    const r = await fetch("/api/nba/catalog?days=3");
+    const r = await fetch(`/api/nba/catalog?league=${league}&days=${isEuro ? 7 : 3}`);
     const d = await r.json();
     setGames(d.games ?? []);
-  }, []);
+  }, [league, isEuro]);
 
-  const loadDaily = useCallback(async (stat: "all" | NbaStatKey, withOdds = false) => {
-    setLoadingDaily(true);
-    try {
-      const r = await fetch(`/api/nba/picks?days=2&stat=${stat}&withOdds=${withOdds ? "1" : "0"}`);
-      const d = (await r.json()) as NbaPicksResponse;
-      setDaily(d);
-    } finally {
-      setLoadingDaily(false);
-    }
-  }, []);
+  const loadDaily = useCallback(
+    async (stat: "all" | NbaStatKey, withOdds = false) => {
+      setLoadingDaily(true);
+      try {
+        const useOdds = !isEuro && withOdds;
+        const r = await fetch(
+          `/api/nba/picks?league=${league}&days=${isEuro ? 7 : 2}&stat=${stat}&withOdds=${useOdds ? "1" : "0"}`
+        );
+        const d = (await r.json()) as NbaPicksResponse;
+        setDaily(d);
+      } finally {
+        setLoadingDaily(false);
+      }
+    },
+    [league, isEuro]
+  );
 
   useEffect(() => {
+    setSelectedGameId(null);
+    setAnalysis(null);
+    setSelectedPlayerId(null);
+    setStatFilter("all");
+    setDailyStat("all");
     loadStatus();
     loadCatalog();
     loadDaily("all", false);
-  }, [loadStatus, loadCatalog, loadDaily]);
+  }, [league, loadStatus, loadCatalog, loadDaily]);
 
   const running = status?.sync.running;
   useEffect(() => {
@@ -434,8 +457,8 @@ export default function NbaDashboard() {
     setSelectedGameId(gameId);
     setLoadingGame(true);
     try {
-      const qs = new URLSearchParams({ gameId: String(gameId) });
-      if (fetchOdds) qs.set("fetchOdds", "1");
+      const qs = new URLSearchParams({ gameId: String(gameId), league });
+      if (fetchOdds && !isEuro) qs.set("fetchOdds", "1");
       if (missingIds !== undefined) qs.set("missing", missingIds.join(","));
       const r = await fetch(`/api/nba/game?${qs}`);
       const d = await r.json();
@@ -502,7 +525,7 @@ export default function NbaDashboard() {
           >
             <span className="flex items-center gap-2 text-sm font-extrabold">
               <Ticket className="h-4 w-4 text-orange-400" />
-              Günün NBA Oyuncu Kuponu
+              Günün {leagueTitle} Oyuncu Kuponu
             </span>
             <span className="text-[11px] text-slate-400">
               {status?.totals.withBoxscore ?? 0} maç verisi
@@ -512,16 +535,16 @@ export default function NbaDashboard() {
           <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="flex items-center gap-2 text-sm font-bold text-white">
-                <CalendarDays className="h-4 w-4 text-orange-400" /> NBA Bülteni ({games.length})
+                <CalendarDays className="h-4 w-4 text-orange-400" /> {leagueTitle} Bülteni ({games.length})
               </h2>
               <button
                 type="button"
                 onClick={async () => {
-                  await fetch("/api/nba/status", { method: "POST" });
+                  await fetch(`/api/nba/status?league=${league}`, { method: "POST" });
                   loadStatus();
                 }}
                 className="rounded-lg border border-slate-700 p-1.5 text-slate-300 hover:bg-slate-800"
-                title="NBA verilerini güncelle"
+                title={`${leagueTitle} verilerini güncelle`}
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${running ? "animate-spin" : ""}`} />
               </button>
@@ -529,7 +552,7 @@ export default function NbaDashboard() {
 
             {games.length === 0 ? (
               <p className="text-xs text-slate-500">
-                NBA 2026-27 sezonu verileri yükleniyor...
+                {leagueTitle} 2026-27 sezonu verileri yükleniyor...
               </p>
             ) : (
               <div className="max-h-[65vh] space-y-2 overflow-y-auto pr-1">
@@ -592,7 +615,7 @@ export default function NbaDashboard() {
           {loadingGame ? (
             <div className="flex h-64 items-center justify-center rounded-2xl border border-slate-800 bg-slate-900/50 text-sm text-slate-400">
               <Loader2 className="mr-2 h-5 w-5 animate-spin text-orange-400" />
-              NBA oyuncu profilleri, tempo, DvP ve sakatlıklar analiz ediliyor...
+              {leagueTitle} oyuncu profilleri, tempo, DvP ve sakatlıklar analiz ediliyor...
             </div>
           ) : analysis ? (
             <div className="space-y-4">
@@ -600,7 +623,7 @@ export default function NbaDashboard() {
               <div className="rounded-2xl border border-slate-800 bg-gradient-to-br from-slate-900 to-slate-950 p-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="text-xs text-slate-400">
-                    <span className="font-bold text-orange-400">NBA 2026-27</span> •{" "}
+                    <span className="font-bold text-orange-400">{leagueTitle} 2026-27</span> •{" "}
                     {new Date(analysis.game.date).toLocaleString("tr-TR", {
                       dateStyle: "medium",
                       timeStyle: "short",
@@ -618,16 +641,18 @@ export default function NbaDashboard() {
                     >
                       Fark (Blowout) Riski: {analysis.game.blowoutRisk}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => openGame(analysis.game.id, true, analysis.missingPlayerIds)}
-                      className="inline-flex items-center gap-1 rounded-xl bg-orange-500 px-3 py-1.5 text-xs font-extrabold text-slate-950 hover:bg-orange-400"
-                    >
-                      <DollarSign className="h-3.5 w-3.5" />
-                      {analysis.hasRealProps
-                        ? `Canlı Barem (${analysis.oddsSource})`
-                        : "Canlı Barem & Oran Çek (The Odds API)"}
-                    </button>
+                    {!isEuro && (
+                      <button
+                        type="button"
+                        onClick={() => openGame(analysis.game.id, true, analysis.missingPlayerIds)}
+                        className="inline-flex items-center gap-1 rounded-xl bg-orange-500 px-3 py-1.5 text-xs font-extrabold text-slate-950 hover:bg-orange-400"
+                      >
+                        <DollarSign className="h-3.5 w-3.5" />
+                        {analysis.hasRealProps
+                          ? `Canlı Barem (${analysis.oddsSource})`
+                          : "Canlı Barem & Oran Çek (The Odds API)"}
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -735,6 +760,7 @@ export default function NbaDashboard() {
                         { id: "pts", label: "Sayı" },
                         { id: "reb", label: "Ribaund" },
                         { id: "ast", label: "Asist" },
+                        { id: "tpm", label: "Üçlük (3PT)" },
                         { id: "pra", label: "Sayı+Rib+Ast" },
                         { id: "pr", label: "Sayı+Ribaund" },
                         { id: "pa", label: "Sayı+Asist" },
@@ -903,6 +929,7 @@ export default function NbaDashboard() {
                                 <th className="text-right">Sayı</th>
                                 <th className="text-right">Ribaund</th>
                                 <th className="text-right">Asist</th>
+                                <th className="text-right">3PT</th>
                               </tr>
                             </thead>
                             <tbody>
@@ -911,7 +938,7 @@ export default function NbaDashboard() {
                                   <td className="py-1 font-bold text-slate-300">
                                     {pos === "G" ? "Guard (G)" : pos === "F" ? "Forvet (F)" : "Pivot (C)"}
                                   </td>
-                                  {(["pts", "reb", "ast"] as const).map((k) => {
+                                  {(["pts", "reb", "ast", "tpm"] as const).map((k) => {
                                     const v = t.dvp[pos][k];
                                     return (
                                       <td
@@ -973,10 +1000,10 @@ export default function NbaDashboard() {
                   <div>
                     <h2 className="flex items-center gap-2 text-base font-extrabold text-white">
                       <Flame className="h-5 w-5 text-orange-400" />
-                      Günün En Güçlü NBA Oyuncu Tahminleri (Sayı • Ribaund • Asist • Kombolar)
+                      Günün En Güçlü {leagueTitle} Oyuncu Tahminleri (Sayı • Ribaund • Asist • 3PT • Kombolar)
                     </h2>
                     <p className="mt-0.5 text-xs text-slate-400">
-                      Tempo, hücum/savunma verimliliği, mevki bazlı savunma (DvP), benzer rakipler ve Son 5/10 performansı tarar.
+                      Tempo, hücum/savunma verimliliği, mevki bazlı savunma (DvP), benzer rakipler, Ev/Dep, H2H ve Son 5/10 performansı tarar.
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
@@ -989,15 +1016,17 @@ export default function NbaDashboard() {
                       <RefreshCw className={`h-3.5 w-3.5 ${loadingDaily ? "animate-spin" : ""}`} />
                       Hızlı Tara
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => loadDaily(dailyStat, true)}
-                      disabled={loadingDaily}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-orange-500 px-3.5 py-2 text-xs font-extrabold text-slate-950 hover:bg-orange-400"
-                    >
-                      <DollarSign className="h-3.5 w-3.5" />
-                      Canlı Barem/Oranlarla Tara
-                    </button>
+                    {!isEuro && (
+                      <button
+                        type="button"
+                        onClick={() => loadDaily(dailyStat, true)}
+                        disabled={loadingDaily}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-orange-500 px-3.5 py-2 text-xs font-extrabold text-slate-950 hover:bg-orange-400"
+                      >
+                        <DollarSign className="h-3.5 w-3.5" />
+                        Canlı Barem/Oranlarla Tara
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -1008,6 +1037,7 @@ export default function NbaDashboard() {
                       { id: "pts", label: "Sayı" },
                       { id: "reb", label: "Ribaund" },
                       { id: "ast", label: "Asist" },
+                      { id: "tpm", label: "Üçlük (3PT)" },
                       { id: "pra", label: "Sayı+Rib+Ast" },
                       { id: "pr", label: "Sayı+Ribaund" },
                       { id: "pa", label: "Sayı+Asist" },
@@ -1036,11 +1066,11 @@ export default function NbaDashboard() {
               {loadingDaily ? (
                 <div className="flex h-48 items-center justify-center rounded-2xl border border-slate-800 bg-slate-900/50 text-sm text-slate-400">
                   <Loader2 className="mr-2 h-5 w-5 animate-spin text-orange-400" />
-                  NBA maçları taranıyor...
+                  {leagueTitle} maçları taranıyor...
                 </div>
               ) : !daily || daily.coupon.legs.length === 0 ? (
                 <div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-8 text-center text-sm text-slate-400">
-                  Yaklaşan NBA maçları yüklendiğinde günün en güçlü oyuncu kuponu burada görünecek. Soldan herhangi bir maça da tıklayabilirsin.
+                  Yaklaşan {leagueTitle} maçları yüklendiğinde günün en güçlü oyuncu kuponu burada görünecek. Soldan herhangi bir maça da tıklayabilirsin.
                 </div>
               ) : (
                 <>
@@ -1049,7 +1079,7 @@ export default function NbaDashboard() {
                       <div className="flex items-center gap-2">
                         <Sparkles className="h-4 w-4 text-orange-400" />
                         <h3 className="text-sm font-extrabold text-white">
-                          Önerilen 4&apos;lü NBA Oyuncu Kuponu
+                          Önerilen 4&apos;lü {leagueTitle} Oyuncu Kuponu
                         </h3>
                         <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300">
                           {daily.scannedGames} maç tarandı

@@ -181,7 +181,7 @@ function parsePlayers(playerBlock: any): NbaPlayerBox[] {
     if (!id || !name) continue;
     const rawPos = String(a.athlete?.position?.abbreviation || "F");
     const [, fga] = iFg >= 0 ? parseMadeAtt(a.stats[iFg]) : [0, 0];
-    const [, tpa] = iTp >= 0 ? parseMadeAtt(a.stats[iTp]) : [0, 0];
+    const [tpm, tpa] = iTp >= 0 ? parseMadeAtt(a.stats[iTp]) : [0, 0];
     const [, fta] = iFt >= 0 ? parseMadeAtt(a.stats[iFt]) : [0, 0];
 
     out.push({
@@ -194,6 +194,7 @@ function parsePlayers(playerBlock: any): NbaPlayerBox[] {
       pts: iPts >= 0 ? num(a.stats[iPts]) : 0,
       reb: iReb >= 0 ? num(a.stats[iReb]) : 0,
       ast: iAst >= 0 ? num(a.stats[iAst]) : 0,
+      tpm,
       fga,
       tpa,
       fta,

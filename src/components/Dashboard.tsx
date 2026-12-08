@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { AnalysisResult, BookmakerProfile } from "@/lib/football/types";
 import AnalysisView from "./AnalysisView";
+import BacktestView from "./BacktestView";
 import CouponScanner from "./CouponScanner";
 import NbaDashboard from "./nba/NbaDashboard";
 import SettingsModal, { StatusData } from "./SettingsModal";
@@ -32,7 +33,7 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [sport, setSport] = useState<"football" | "nba">("football");
+  const [sport, setSport] = useState<"football" | "nba" | "euroleague" | "backtest">("football");
   const [bookie, setBookie] = useState<BookmakerProfile>("iddaa");
 
   useEffect(() => {
@@ -161,30 +162,27 @@ export default function Dashboard() {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {/* Spor Seçici: Futbol | NBA Oyuncu */}
-            <div className="inline-flex rounded-xl border border-slate-700 bg-slate-900 p-0.5 text-xs">
-              <button
-                type="button"
-                onClick={() => setSport("football")}
-                className={`rounded-lg px-3 py-1.5 font-extrabold transition ${
-                  sport === "football"
-                    ? "bg-emerald-500 text-slate-950"
-                    : "text-slate-300 hover:text-white"
-                }`}
-              >
-                Futbol
-              </button>
-              <button
-                type="button"
-                onClick={() => setSport("nba")}
-                className={`rounded-lg px-3 py-1.5 font-extrabold transition ${
-                  sport === "nba"
-                    ? "bg-orange-500 text-slate-950"
-                    : "text-slate-300 hover:text-white"
-                }`}
-              >
-                NBA Oyuncu
-              </button>
+            {/* Spor & Ekran Seçici: Futbol | NBA | EuroLeague | Başarı Karnesi */}
+            <div className="inline-flex flex-wrap rounded-xl border border-slate-700 bg-slate-900 p-0.5 text-xs">
+              {(
+                [
+                  { id: "football", label: "Futbol", cls: "bg-emerald-500 text-slate-950" },
+                  { id: "nba", label: "NBA", cls: "bg-orange-500 text-slate-950" },
+                  { id: "euroleague", label: "EuroLeague", cls: "bg-amber-400 text-slate-950" },
+                  { id: "backtest", label: "Başarı Karnesi", cls: "bg-cyan-400 text-slate-950" },
+                ] as const
+              ).map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => setSport(s.id)}
+                  className={`rounded-lg px-2.5 py-1.5 font-extrabold transition ${
+                    sport === s.id ? s.cls : "text-slate-300 hover:text-white"
+                  }`}
+                >
+                  {s.label}
+                </button>
+              ))}
             </div>
 
             {sport === "football" && status && (
@@ -247,7 +245,11 @@ export default function Dashboard() {
 
       <main className="mx-auto max-w-7xl px-4 py-5">
         {sport === "nba" ? (
-          <NbaDashboard />
+          <NbaDashboard league="nba" />
+        ) : sport === "euroleague" ? (
+          <NbaDashboard league="euroleague" />
+        ) : sport === "backtest" ? (
+          <BacktestView />
         ) : (
           <>
         {running && status && (

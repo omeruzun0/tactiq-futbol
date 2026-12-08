@@ -1,5 +1,7 @@
 import { fetchNbaDayEvents, fetchNbaGameSummary, getNbaMatchDays } from "./espn";
+import { fetchEuroLeagueGameStats, fetchEuroLeagueSchedule } from "./euroleague";
 import { loadNbaStore, saveNbaStore } from "./store";
+import { BasketLeague } from "./types";
 
 export interface NbaSyncState {
   running: boolean;
@@ -10,14 +12,15 @@ export interface NbaSyncState {
   error?: string;
 }
 
-type G = typeof globalThis & { __nbaSync?: NbaSyncState };
+type G = typeof globalThis & { __basketSyncs?: Partial<Record<BasketLeague, NbaSyncState>> };
 const g = globalThis as G;
+if (!g.__basketSyncs) g.__basketSyncs = {};
 
-export function getNbaSyncState(): NbaSyncState {
-  if (!g.__nbaSync) {
-    g.__nbaSync = { running: false, phase: "idle", message: "Hazır", done: 0, total: 0 };
+export function getNbaSyncState(league: BasketLeague = "nba"): NbaSyncState {
+  if (!g.__basketSyncs![league]) {
+    g.__basketSyncs![league] = { running: false, phase: "idle", message: "Hazır", done: 0, total: 0 };
   }
-  return g.__nbaSync;
+  return g.__basketSyncs![league]!;
 }
 
 async function runPool<T>(items: T[], concurrency: number, fn: (item: T) => Promise<void>) {
@@ -29,27 +32,93 @@ async function runPool<T>(items: T[], concurrency: number, fn: (item: T) => Prom
   );
 }
 
-export function startNbaSync(): NbaSyncState {
-  const st = getNbaSyncState();
+export function startNbaSync(league: BasketLeague = "nba"): NbaSyncState {
+  const st = getNbaSyncState(league);
   if (st.running) return st;
   Object.assign(st, {
     running: true,
     phase: "days",
-    message: "NBA 2026-27 takvimi alınıyor...",
+    message: league === "euroleague" ? "EuroLeague 2026-27 fikstürü alınıyor..." : "NBA 2026-27 takvimi alınıyor...",
     done: 0,
     total: 0,
     error: undefined,
   });
-  void runNbaSync(st);
+  if (league === "euroleague") {
+    void runEuroLeagueSync(st);
+  } else {
+    void runNbaSync(st);
+  }
   return st;
 }
 
+async function runEuroLeagueSync(st: NbaSyncState) {
+  const store = loadNbaStore("euroleague");
+  try {
+    const games = await fetchEuroLeagueSchedule(store.season);
+    for (const gm of games) {
+      const prev = store.games[gm.id];
+      store.games[gm.id] = prev
+        ? {
+            ...gm,
+            teamStats: prev.detailFetched ? prev.teamStats : gm.teamStats ?? prev.teamStats,
+            players: prev.detailFetched ? prev.players : gm.players ?? prev.players,
+            detailFetched: prev.detailFetched,
+          }
+        : gm;
+    }
+    saveNbaStore(store, "euroleague");
+
+    const pending = Object.values(store.games)
+      .filter((g) => g.status === "FINAL" && !g.detailFetched)
+      .sort((a, b) => b.ts - a.ts);
+
+    Object.assign(st, {
+      phase: "boxscores",
+      done: 0,
+      total: pending.length,
+      message: `${pending.length} EuroLeague maçının oyuncu boxscore'u indiriliyor...`,
+    });
+
+    let sinceSave = 0;
+    await runPool(pending, 2, async (gm) => {
+      try {
+        await new Promise((r) => setTimeout(r, 300));
+        const det = await fetchEuroLeagueGameStats(store.season, gm.id);
+        if (det) {
+          gm.teamStats = det.teamStats;
+          gm.players = det.players;
+          gm.detailFetched = true;
+        }
+      } catch {
+        // yoksay
+      }
+      st.done++;
+      st.message = `EuroLeague boxscore: ${st.done}/${st.total} (${gm.home.abbr} - ${gm.away.abbr})`;
+      if (++sinceSave >= 20) {
+        saveNbaStore(store, "euroleague");
+        sinceSave = 0;
+      }
+    });
+
+    store.lastSync = new Date().toISOString();
+    saveNbaStore(store, "euroleague");
+    Object.assign(st, { running: false, phase: "done", message: "EuroLeague verileri güncel." });
+  } catch (err) {
+    saveNbaStore(store, "euroleague");
+    Object.assign(st, {
+      running: false,
+      phase: "error",
+      error: err instanceof Error ? err.message : String(err),
+      message: "EuroLeague senkronizasyonu durdu.",
+    });
+  }
+}
+
 async function runNbaSync(st: NbaSyncState) {
-  const store = loadNbaStore();
+  const store = loadNbaStore("nba");
   try {
     const days = await getNbaMatchDays(store.season);
 
-    // Eski günleri (son 3 gün hariç) tekrar çekme
     const threeDaysAgo = Date.now() - 3 * 86400000;
     const knownDays = new Set<string>();
     for (const gm of Object.values(store.games)) {
@@ -88,9 +157,8 @@ async function runNbaSync(st: NbaSyncState) {
       st.done++;
       st.message = `NBA fikstür: ${st.done}/${st.total} gün`;
     });
-    saveNbaStore(store);
+    saveNbaStore(store, "nba");
 
-    // Bitmiş ama oyuncu boxscore'u eksik maçları çek
     const pending = Object.values(store.games)
       .filter((g) => g.status === "FINAL" && !g.detailFetched)
       .sort((a, b) => b.ts - a.ts);
@@ -112,25 +180,21 @@ async function runNbaSync(st: NbaSyncState) {
         if (det.overUnder !== undefined) gm.overUnder = det.overUnder;
         gm.detailFetched = true;
       } catch {
-        // tekrar denenebilir
+        // yoksay
       }
       st.done++;
       st.message = `NBA boxscore: ${st.done}/${st.total} (${gm.away.abbr} @ ${gm.home.abbr})`;
       if (++sinceSave >= 25) {
-        saveNbaStore(store);
+        saveNbaStore(store, "nba");
         sinceSave = 0;
       }
     });
 
     store.lastSync = new Date().toISOString();
-    saveNbaStore(store);
-    Object.assign(st, {
-      running: false,
-      phase: "done",
-      message: "NBA verileri güncel.",
-    });
+    saveNbaStore(store, "nba");
+    Object.assign(st, { running: false, phase: "done", message: "NBA verileri güncel." });
   } catch (err) {
-    saveNbaStore(store);
+    saveNbaStore(store, "nba");
     Object.assign(st, {
       running: false,
       phase: "error",

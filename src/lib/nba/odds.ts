@@ -61,6 +61,7 @@ const MARKET_MAP: Record<string, NbaStatKey> = {
   player_points: "pts",
   player_rebounds: "reb",
   player_assists: "ast",
+  player_threes: "tpm",
   player_points_rebounds_assists: "pra",
   player_points_rebounds: "pr",
   player_points_assists: "pa",

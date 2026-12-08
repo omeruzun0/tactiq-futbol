@@ -1,16 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getNbaDataset, isBackToBack } from "@/lib/nba/dataset";
 import { loadNbaStore } from "@/lib/nba/store";
+import { BasketLeague } from "@/lib/nba/types";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  const days = Math.min(7, Math.max(1, Number(req.nextUrl.searchParams.get("days") || 3)));
-  const store = loadNbaStore();
-  const ds = getNbaDataset();
+  const league: BasketLeague =
+    req.nextUrl.searchParams.get("league") === "euroleague" ? "euroleague" : "nba";
+  const defaultDays = league === "euroleague" ? 7 : 3;
+  const days = Math.min(14, Math.max(1, Number(req.nextUrl.searchParams.get("days") || defaultDays)));
+  const store = loadNbaStore(league);
+  const ds = getNbaDataset(league);
 
   const now = Date.now();
-  // NBA maçları Türkiye saatiyle gece 02:00-06:30 oynandığı için son 12 saati de göster
   const minTs = now - 12 * 3600000;
   const maxTs = now + days * 86400000;
 
@@ -34,5 +37,5 @@ export async function GET(req: NextRequest) {
       };
     });
 
-  return NextResponse.json({ games });
+  return NextResponse.json({ league, games });
 }

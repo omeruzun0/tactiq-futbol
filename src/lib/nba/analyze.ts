@@ -8,6 +8,7 @@ import {
 } from "./dataset";
 import { NbaGamePropsResult, normNbaName } from "./odds";
 import {
+  BasketLeague,
   NbaGameAnalysis,
   NbaInjuryEntry,
   NbaPlayerAnalysis,
@@ -23,25 +24,26 @@ const STAT_LABELS: Record<NbaStatKey, string> = {
   pts: "Sayı",
   reb: "Ribaund",
   ast: "Asist",
+  tpm: "Üçlük (3PT)",
   pra: "Sayı+Rib+Ast",
   pr: "Sayı+Ribaund",
   pa: "Sayı+Asist",
   ra: "Ribaund+Asist",
 };
 
-const ALL_NBA_STATS: NbaStatKey[] = ["pts", "reb", "ast", "pra", "pr", "pa", "ra"];
+const ALL_NBA_STATS: NbaStatKey[] = ["pts", "reb", "ast", "tpm", "pra", "pr", "pa", "ra"];
 
-function logStatVal(l: { pts: number; reb: number; ast: number }, stat: NbaStatKey): number {
+function logStatVal(l: { pts: number; reb: number; ast: number; tpm: number }, stat: NbaStatKey): number {
   if (stat === "pts") return l.pts;
   if (stat === "reb") return l.reb;
   if (stat === "ast") return l.ast;
+  if (stat === "tpm") return l.tpm;
   if (stat === "pra") return l.pts + l.reb + l.ast;
   if (stat === "pr") return l.pts + l.reb;
   if (stat === "pa") return l.pts + l.ast;
   return l.reb + l.ast;
 }
 
-/** Standart Normal CDF (Abramowitz & Stegun yaklaşımı) */
 function normalCdf(z: number): number {
   const t = 1 / (1 + 0.2316419 * Math.abs(z));
   const d = 0.3989422804014327 * Math.exp((-z * z) / 2);
@@ -53,13 +55,10 @@ function normalCdf(z: number): number {
   return z >= 0 ? 1 - p : p;
 }
 
-/** Poisson/Negatif Binom kuyruğunu da hesaba katan gerçekçi Üst olasılığı */
 function overProbability(mean: number, stdDev: number, line: number): number {
-  const safeStd = Math.max(1.25, stdDev);
-  // Süreklilik düzeltmesi zaten .5 baremde gömülü (örn. line=24.5 -> 25+ sayısı)
+  const safeStd = Math.max(1.0, stdDev);
   const z = (line - mean) / safeStd;
-  const pOver = 1 - normalCdf(z);
-  return Math.min(0.95, Math.max(0.05, pOver));
+  return Math.min(0.95, Math.max(0.05, 1 - normalCdf(z)));
 }
 
 function r1(v: number) {
@@ -74,10 +73,11 @@ function mean(a: number[]): number {
   return a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
 }
 
-function stdDev(a: number[], mu: number): number {
-  if (a.length < 3) return Math.max(1.5, Math.sqrt(Math.max(1, mu) * 1.35));
+function stdDev(a: number[], mu: number, isLowCount = false): number {
+  const floor = isLowCount ? 0.95 : 1.2;
+  if (a.length < 3) return Math.max(floor, Math.sqrt(Math.max(0.8, mu) * 1.3));
   const v = a.reduce((s, x) => s + (x - mu) ** 2, 0) / (a.length - 1);
-  return Math.max(1.2, Math.sqrt(v));
+  return Math.max(floor, Math.sqrt(v));
 }
 
 function findRealProp(
@@ -89,7 +89,6 @@ function findRealProp(
   const target = normNbaName(playerName);
   const exact = propsData.byPlayer.get(target)?.[stat];
   if (exact) return exact;
-  // Soyad + ad ilk harfi eşleşmesi
   const parts = target.split(" ");
   const last = parts[parts.length - 1] || "";
   const firstCh = parts[0]?.[0] || "";
@@ -120,16 +119,18 @@ interface RawPlayerSeason {
     pts: number;
     reb: number;
     ast: number;
+    tpm: number;
     fga: number;
   }>;
   avgMin: number;
   avgPts: number;
   avgReb: number;
   avgAst: number;
+  avgTpm: number;
   avgFga: number;
 }
 
-function collectTeamPlayers(team: NbaTeamAgg, beforeTs: number): RawPlayerSeason[] {
+function collectTeamPlayers(team: NbaTeamAgg, beforeTs: number, minMinutes: number): RawPlayerSeason[] {
   const map = new Map<number, RawPlayerSeason>();
   for (const m of team.matches) {
     if (m.ts >= beforeTs) continue;
@@ -146,6 +147,7 @@ function collectTeamPlayers(team: NbaTeamAgg, beforeTs: number): RawPlayerSeason
           avgPts: 0,
           avgReb: 0,
           avgAst: 0,
+          avgTpm: 0,
           avgFga: 0,
         };
         map.set(p.id, cur);
@@ -162,6 +164,7 @@ function collectTeamPlayers(team: NbaTeamAgg, beforeTs: number): RawPlayerSeason
         pts: p.pts,
         reb: p.reb,
         ast: p.ast,
+        tpm: p.tpm ?? 0,
         fga: p.fga,
       });
     }
@@ -170,19 +173,21 @@ function collectTeamPlayers(team: NbaTeamAgg, beforeTs: number): RawPlayerSeason
   const out: RawPlayerSeason[] = [];
   for (const p of map.values()) {
     if (p.logs.length < 3) continue;
-    p.logs.sort((a, b) => a.ts - b.ts); // eskiden yeniye
+    p.logs.sort((a, b) => a.ts - b.ts);
     p.avgMin = mean(p.logs.map((l) => l.min));
-    if (p.avgMin < 14) continue; // sadece rotasyon oyuncuları
+    if (p.avgMin < minMinutes) continue;
     p.avgPts = mean(p.logs.map((l) => l.pts));
     p.avgReb = mean(p.logs.map((l) => l.reb));
     p.avgAst = mean(p.logs.map((l) => l.ast));
+    p.avgTpm = mean(p.logs.map((l) => l.tpm));
     p.avgFga = mean(p.logs.map((l) => l.fga));
     out.push(p);
   }
-  return out.sort((a, b) => b.avgMin - a.avgMin).slice(0, 9);
+  return out.sort((a, b) => b.avgMin - a.avgMin).slice(0, 10);
 }
 
 export interface AnalyzeNbaGameOptions {
+  league?: BasketLeague;
   injuries?: { home: NbaInjuryEntry[]; away: NbaInjuryEntry[] };
   propsData?: NbaGamePropsResult | null;
   missingPlayerIds?: number[];
@@ -194,9 +199,10 @@ export function analyzeNbaGame(
   gameId: number,
   opts: AnalyzeNbaGameOptions = {}
 ): NbaGameAnalysis {
-  const ds: NbaDataset = getNbaDataset();
+  const league: BasketLeague = opts.league ?? "nba";
+  const ds: NbaDataset = getNbaDataset(league);
   const gm: NbaStoredGame | undefined = ds.games[gameId];
-  if (!gm) throw new Error("NBA maçı bulunamadı.");
+  if (!gm) throw new Error("Maç bulunamadı.");
 
   const H = ds.teams.get(gm.home.id);
   const A = ds.teams.get(gm.away.id);
@@ -211,7 +217,6 @@ export function analyzeNbaGame(
   const injuries = opts.injuries ?? { home: [], away: [] };
   const propsData = opts.propsData ?? null;
 
-  // Sakatlık raporunda kesin "Out" olanları otomatik eksik setine al (kullanıcı geçersiz kılabilir)
   const autoOutIds = new Set<number>();
   const injuryByPlayerId = new Map<number, string>();
   const injuryByName = new Map<string, string>();
@@ -219,9 +224,7 @@ export function analyzeNbaGame(
     for (const inj of list) {
       if (inj.playerId) injuryByPlayerId.set(inj.playerId, inj.status);
       injuryByName.set(normNbaName(inj.name), inj.status);
-      if (inj.status.toLowerCase().includes("out") && inj.playerId) {
-        autoOutIds.add(inj.playerId);
-      }
+      if (inj.status.toLowerCase().includes("out") && inj.playerId) autoOutIds.add(inj.playerId);
     }
   }
 
@@ -230,10 +233,11 @@ export function analyzeNbaGame(
   const homeB2B = isBackToBack(H, gm.ts);
   const awayB2B = isBackToBack(A, gm.ts);
 
-  // Maçın beklenen temposu
   const baseMatchPace = (H.pace + A.pace) / 2;
-  const marketPaceBoost = overUnder ? Math.max(0.95, Math.min(1.06, overUnder / 225)) : 1;
+  const baseTotalRef = league === "euroleague" ? 162 : 225;
+  const marketPaceBoost = overUnder ? Math.max(0.95, Math.min(1.06, overUnder / baseTotalRef)) : 1;
   const expectedMatchPace = baseMatchPace * (0.65 + 0.35 * marketPaceBoost);
+  const minMinutesThreshold = league === "euroleague" ? 11 : 14;
 
   const allPlayers: NbaPlayerAnalysis[] = [];
 
@@ -243,19 +247,21 @@ export function analyzeNbaGame(
     side: "home" | "away",
     b2b: boolean
   ) => {
-    const roster = collectTeamPlayers(team, gm.ts);
+    const roster = collectTeamPlayers(team, gm.ts, minMinutesThreshold);
 
-    // Eksik oyuncuların toplam şut / ribaund / asist hacmini hesapla (Usage redistribution)
     const missingRoster = roster.filter((p) => missingSet.has(p.id));
     const activeRoster = roster.filter((p) => !missingSet.has(p.id));
     const missingPts = missingRoster.reduce((s, p) => s + p.avgPts, 0);
     const missingReb = missingRoster.reduce((s, p) => s + p.avgReb, 0);
     const missingAst = missingRoster.reduce((s, p) => s + p.avgAst, 0);
-    const activePtsSum = activeRoster.reduce((s, p) => s + p.avgPts, 0) || 100;
-    const activeRebSum = activeRoster.reduce((s, p) => s + p.avgReb, 0) || 40;
-    const activeAstSum = activeRoster.reduce((s, p) => s + p.avgAst, 0) || 24;
+    const missingTpm = missingRoster.reduce((s, p) => s + p.avgTpm, 0);
+    const activePtsSum = activeRoster.reduce((s, p) => s + p.avgPts, 0) || 85;
+    const activeRebSum = activeRoster.reduce((s, p) => s + p.avgReb, 0) || 35;
+    const activeAstSum = activeRoster.reduce((s, p) => s + p.avgAst, 0) || 20;
+    const activeTpmSum = activeRoster.reduce((s, p) => s + p.avgTpm, 0) || 10;
 
-    const paceFactor = Math.max(0.91, Math.min(1.1, expectedMatchPace / Math.max(85, team.pace)));
+    const paceFloor = league === "euroleague" ? 60 : 85;
+    const paceFactor = Math.max(0.91, Math.min(1.1, expectedMatchPace / Math.max(paceFloor, team.pace)));
 
     for (const p of roster) {
       const isMissing = missingSet.has(p.id);
@@ -266,70 +272,23 @@ export function analyzeNbaGame(
       const l5Min = mean(recent5.map((l) => l.min));
       let projMin = 0.5 * l5Min + 0.3 * mean(recent10.map((l) => l.min)) + 0.2 * p.avgMin;
 
-      // Blowout (fark) riski: 28+ dk oynayan yıldızların dakikası kısalır
       let blowoutFactor = 1;
-      if (blowoutRisk === "Yüksek" && projMin >= 28) {
+      const starMinThreshold = league === "euroleague" ? 24 : 28;
+      if (blowoutRisk === "Yüksek" && projMin >= starMinThreshold) {
         blowoutFactor = 0.92;
         projMin *= 0.92;
-      } else if (blowoutRisk === "Orta" && projMin >= 32) {
+      } else if (blowoutRisk === "Orta" && projMin >= starMinThreshold + 4) {
         blowoutFactor = 0.97;
         projMin *= 0.97;
       }
 
-      // Back-to-back yorgunluğu
       const b2bFactor = b2b ? 0.96 : 1;
       if (b2b) projMin *= 0.97;
 
-      // Takım içi sakatlık / eksik oyuncu Usage artışı (sadece aktif oyunculara)
-      const usageBoostPts = !isMissing && missingPts >= 10 ? Math.min(1.16, 1 + (missingPts * 0.45) / activePtsSum) : 1;
-      const usageBoostReb = !isMissing && missingReb >= 5 ? Math.min(1.15, 1 + (missingReb * 0.45) / activeRebSum) : 1;
-      const usageBoostAst = !isMissing && missingAst >= 3 ? Math.min(1.16, 1 + (missingAst * 0.48) / activeAstSum) : 1;
-
-      const evalSingleStat = (stat: "pts" | "reb" | "ast"): NbaPropEvaluation => {
-        const vals = p.logs.map((l) => l[stat]);
-        const l5Vals = recent5.map((l) => l[stat]);
-        const l10Vals = recent10.map((l) => l[stat]);
-        const seasonAvg = mean(vals);
-        const l5Avg = mean(l5Vals);
-        const l10Avg = mean(l10Vals);
-
-        // Dakika bazlı temel beklenti (son 5, son 10 ve sezon harmanı)
-        const rateSeason = seasonAvg / Math.max(1, p.avgMin);
-        const rateL10 = l10Avg / Math.max(1, mean(recent10.map((l) => l.min)));
-        const rateL5 = l5Avg / Math.max(1, l5Min);
-        const blendedRate = 0.4 * rateL5 + 0.35 * rateL10 + 0.25 * rateSeason;
-        let baseProj = blendedRate * projMin;
-
-        // Benzer oyun tarzındaki rakiplere karşı performans
-        const weightedSims = p.logs.map((l) => ({
-          log: l,
-          sim: nbaStyleSimilarity(ds, l.oppId, opp.id, stat),
-        }));
-        const topSimLogs = [...weightedSims]
-          .sort((a, b) => b.sim - a.sim)
-          .slice(0, Math.min(7, weightedSims.length))
-          .filter((x) => x.sim >= 0.42);
-
-        let similarAvg: number | null = null;
-        if (topSimLogs.length >= 2) {
-          const sw = topSimLogs.reduce((s, x) => s + x.sim, 0);
-          similarAvg = topSimLogs.reduce((s, x) => s + x.log[stat] * x.sim, 0) / sw;
-          const simWeight = Math.min(0.32, topSimLogs.length * 0.055);
-          baseProj = baseProj * (1 - simWeight) + similarAvg * simWeight;
-        }
-
-        // Tempo, Mevki Bazlı Savunma (DvP), B2B ve Sakatlık Usage çarpanlarını uygula
-        const dvpFactor = opp.dvp[p.pos][stat] ?? 1;
-        const usageBoost = stat === "pts" ? usageBoostPts : stat === "reb" ? usageBoostReb : usageBoostAst;
-        const homeAwayFactor = side === "home" ? 1.015 : 0.985;
-
-        const projected = Math.max(
-          0.3,
-          baseProj * paceFactor * dvpFactor * b2bFactor * usageBoost * homeAwayFactor
-        );
-
-        return finalizeEvaluation(stat, projected, vals, l5Vals, l10Vals, topSimLogs, dvpFactor, usageBoost);
-      };
+      const usageBoostPts = !isMissing && missingPts >= 9 ? Math.min(1.16, 1 + (missingPts * 0.45) / activePtsSum) : 1;
+      const usageBoostReb = !isMissing && missingReb >= 4 ? Math.min(1.15, 1 + (missingReb * 0.45) / activeRebSum) : 1;
+      const usageBoostAst = !isMissing && missingAst >= 2.5 ? Math.min(1.16, 1 + (missingAst * 0.48) / activeAstSum) : 1;
+      const usageBoostTpm = !isMissing && missingTpm >= 1.5 ? Math.min(1.15, 1 + (missingTpm * 0.42) / activeTpmSum) : 1;
 
       const finalizeEvaluation = (
         stat: NbaStatKey,
@@ -344,15 +303,23 @@ export function analyzeNbaGame(
         const seasonAvg = mean(vals);
         const l5Avg = mean(l5Vals);
         const l10Avg = mean(l10Vals);
+
+        // Ev / Deplasman ve H2H (bu sezon bu rakibe karşı) kırılımı
+        const homeVals = p.logs.filter((l) => l.isHome).map((l) => logStatVal(l, stat));
+        const awayVals = p.logs.filter((l) => !l.isHome).map((l) => logStatVal(l, stat));
+        const homeAvg = homeVals.length ? r1(mean(homeVals)) : null;
+        const awayAvg = awayVals.length ? r1(mean(awayVals)) : null;
+        const h2hValues = p.logs.filter((l) => l.oppId === opp.id).map((l) => logStatVal(l, stat));
+        const h2hAvg = h2hValues.length ? r1(mean(h2hValues)) : null;
+
         let similarAvg: number | null = null;
         if (topSimLogs.length >= 2) {
           const sw = topSimLogs.reduce((s, x) => s + x.sim, 0);
           similarAvg = topSimLogs.reduce((s, x) => s + logStatVal(x.log, stat) * x.sim, 0) / sw;
         }
 
-        const sd = stdDev(vals, seasonAvg);
+        const sd = stdDev(vals, seasonAvg, stat === "tpm");
 
-        // Gerçek bahis sitesi baremi (The Odds API) varsa onu al, yoksa gerçekçi .5 barem
         const realProp = findRealProp(propsData, p.name, stat);
         const line = realProp ? realProp.line : Math.max(0.5, Math.round(seasonAvg) - 0.5);
 
@@ -392,6 +359,11 @@ export function analyzeNbaGame(
             `${opp.abbr} savunması ${p.pos} mevkisini iyi kilitliyor (%${Math.round((1 - dvpFactor) * 100)} daha az ${STAT_LABELS[stat].toLowerCase()}).`
           );
         }
+        if (h2hValues.length > 0) {
+          factors.push(
+            `Bu sezon ${opp.abbr} karşısında (${h2hValues.length} maç): ${h2hValues.join(", ")} (ort. ${h2hAvg}).`
+          );
+        }
         if (paceFactor >= 1.025) {
           factors.push(`Yüksek tempo maçı (Beklenen Pace ${r1(expectedMatchPace)} vs takım ort. ${team.pace}).`);
         } else if (paceFactor <= 0.975) {
@@ -408,7 +380,7 @@ export function analyzeNbaGame(
           );
         }
         if (b2b) factors.push("Back-to-Back (dün de maç oynadı — yorgunluk etkisi).");
-        if (blowoutFactor < 0.96) factors.push(`Yüksek fark (Blowout) riski (Handikap ${spread}): 4. çeyrekte dinlendirilebilir.`);
+        if (blowoutFactor < 0.96) factors.push(`Yüksek fark (Blowout) riski (Handikap ${spread}): son çeyrekte dinlendirilebilir.`);
 
         return {
           stat,
@@ -418,6 +390,10 @@ export function analyzeNbaGame(
           l5Avg: r1(l5Avg),
           l10Avg: r1(l10Avg),
           similarAvg: similarAvg !== null ? r1(similarAvg) : null,
+          homeAvg,
+          awayAvg,
+          h2hValues,
+          h2hAvg,
           stdDev: r2(sd),
           line,
           isRealLine: Boolean(realProp),
@@ -446,9 +422,59 @@ export function analyzeNbaGame(
         };
       };
 
+      const evalSingleStat = (stat: "pts" | "reb" | "ast" | "tpm"): NbaPropEvaluation => {
+        const vals = p.logs.map((l) => l[stat]);
+        const l5Vals = recent5.map((l) => l[stat]);
+        const l10Vals = recent10.map((l) => l[stat]);
+        const seasonAvg = mean(vals);
+        const l5Avg = mean(l5Vals);
+        const l10Avg = mean(l10Vals);
+
+        const rateSeason = seasonAvg / Math.max(1, p.avgMin);
+        const rateL10 = l10Avg / Math.max(1, mean(recent10.map((l) => l.min)));
+        const rateL5 = l5Avg / Math.max(1, l5Min);
+        const blendedRate = 0.4 * rateL5 + 0.35 * rateL10 + 0.25 * rateSeason;
+        let baseProj = blendedRate * projMin;
+
+        const weightedSims = p.logs.map((l) => ({
+          log: l,
+          sim: nbaStyleSimilarity(ds, l.oppId, opp.id, stat),
+        }));
+        const topSimLogs = [...weightedSims]
+          .sort((a, b) => b.sim - a.sim)
+          .slice(0, Math.min(7, weightedSims.length))
+          .filter((x) => x.sim >= 0.42);
+
+        if (topSimLogs.length >= 2) {
+          const sw = topSimLogs.reduce((s, x) => s + x.sim, 0);
+          const simAvg = topSimLogs.reduce((s, x) => s + x.log[stat] * x.sim, 0) / sw;
+          const simWeight = Math.min(0.32, topSimLogs.length * 0.055);
+          baseProj = baseProj * (1 - simWeight) + simAvg * simWeight;
+        }
+
+        const dvpFactor = opp.dvp[p.pos][stat] ?? 1;
+        const usageBoost =
+          stat === "pts"
+            ? usageBoostPts
+            : stat === "reb"
+            ? usageBoostReb
+            : stat === "ast"
+            ? usageBoostAst
+            : usageBoostTpm;
+        const homeAwayFactor = side === "home" ? 1.015 : 0.985;
+
+        const projected = Math.max(
+          0.1,
+          baseProj * paceFactor * dvpFactor * b2bFactor * usageBoost * homeAwayFactor
+        );
+
+        return finalizeEvaluation(stat, projected, vals, l5Vals, l10Vals, topSimLogs, dvpFactor, usageBoost);
+      };
+
       const ptsProp = evalSingleStat("pts");
       const rebProp = evalSingleStat("reb");
       const astProp = evalSingleStat("ast");
+      const tpmProp = evalSingleStat("tpm");
 
       const evalCombo = (
         stat: "pra" | "pr" | "pa" | "ra",
@@ -481,6 +507,7 @@ export function analyzeNbaGame(
         pts: ptsProp,
         reb: rebProp,
         ast: astProp,
+        tpm: tpmProp,
         pra: evalCombo("pra", ["pts", "reb", "ast"]),
         pr: evalCombo("pr", ["pts", "reb"]),
         pa: evalCombo("pa", ["pts", "ast"]),
@@ -500,6 +527,7 @@ export function analyzeNbaGame(
         pts: l.pts,
         reb: l.reb,
         ast: l.ast,
+        tpm: l.tpm,
         pra: l.pts + l.reb + l.ast,
         pr: l.pts + l.reb,
         pa: l.pts + l.ast,
@@ -537,12 +565,12 @@ export function analyzeNbaGame(
   processSide(H, A, "home", homeB2B);
   processSide(A, H, "away", awayB2B);
 
-  // En güçlü oyuncu bahislerini sırala (eksik olmayan, minimum oynanabilir baremli — tüm 7 pazar)
   const topPicks: NbaGameAnalysis["topPicks"] = [];
   for (const pl of allPlayers) {
     if (pl.missing) continue;
     for (const stat of ALL_NBA_STATS) {
       const pr = pl.props[stat];
+      if (stat === "tpm" && pr.seasonAvg < 0.7 && !pr.isRealLine) continue; // 3'lük atmayan pivotu ele
       if (pr.bestOdds && pr.bestOdds < 1.30) continue;
       if (!pr.bestOdds && (pr.bestProb < 56 || pr.bestProb > 85)) continue;
       if (pr.line < 1.5 && (stat === "pts" || stat === "pra" || stat === "pr" || stat === "pa")) continue;
@@ -558,6 +586,7 @@ export function analyzeNbaGame(
   topPicks.sort((a, b) => b.prop.confidence - a.prop.confidence);
 
   return {
+    league,
     game: {
       id: gm.id,
       date: gm.date,
@@ -572,7 +601,7 @@ export function analyzeNbaGame(
     oddsSource: propsData?.source ?? null,
     hasRealProps: Boolean(propsData && propsData.byPlayer.size > 0),
     players: allPlayers.sort((a, b) => b.avgMin - a.avgMin),
-    topPicks: topPicks.slice(0, 36),
+    topPicks: topPicks.slice(0, 40),
     missingPlayerIds: [...missingSet],
     generatedAt: new Date().toISOString(),
   };

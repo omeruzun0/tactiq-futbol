@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { analyzeNbaGame } from "@/lib/nba/analyze";
 import { fetchNbaPlayerProps } from "@/lib/nba/odds";
 import { loadNbaStore } from "@/lib/nba/store";
-import { NbaPosGroup, NbaPropEvaluation, NbaStatKey } from "@/lib/nba/types";
+import { BasketLeague, NbaPosGroup, NbaPropEvaluation, NbaStatKey } from "@/lib/nba/types";
 
 export const dynamic = "force-dynamic";
 
@@ -17,17 +17,15 @@ export interface NbaDailyPick {
   prop: NbaPropEvaluation;
 }
 
-/**
- * Günün En Güçlü NBA Oyuncu Bahisleri Tarayıcısı (Sayı, Ribaund, Asist)
- * withOdds=1 verilirse The Odds API'den gerçek baremleri de çeker (maç başı 3 kredi, 60 dk önbellekli).
- */
 export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
-  const days = Math.min(3, Math.max(1, Number(sp.get("days") || 2)));
+  const league: BasketLeague = sp.get("league") === "euroleague" ? "euroleague" : "nba";
+  const defaultDays = league === "euroleague" ? 7 : 2;
+  const days = Math.min(10, Math.max(1, Number(sp.get("days") || defaultDays)));
   const statFilter = (sp.get("stat") || "all") as "all" | NbaStatKey;
-  const withOdds = sp.get("withOdds") === "1";
+  const withOdds = league === "nba" && sp.get("withOdds") === "1";
 
-  const store = loadNbaStore();
+  const store = loadNbaStore(league);
   const now = Date.now();
   const until = now + days * 86400000;
 
@@ -41,17 +39,20 @@ export async function GET(req: NextRequest) {
 
   for (const gm of upcoming) {
     try {
-      const propsData = await fetchNbaPlayerProps(gm.home.name, gm.away.name, withOdds);
+      const propsData =
+        league === "nba"
+          ? await fetchNbaPlayerProps(gm.home.name, gm.away.name, withOdds)
+          : { source: null, byPlayer: new Map() };
       if (propsData.byPlayer.size > 0) realOddsGames++;
 
-      const analysis = analyzeNbaGame(gm.id, { propsData });
+      const analysis = analyzeNbaGame(gm.id, { league, propsData });
       for (const tp of analysis.topPicks) {
         if (statFilter !== "all" && tp.prop.stat !== statFilter) continue;
         if (withOdds && !tp.prop.isRealLine) continue;
         picks.push({
           gameId: gm.id,
           date: gm.date,
-          matchLabel: `${gm.away.abbr} @ ${gm.home.abbr}`,
+          matchLabel: league === "euroleague" ? `${gm.home.abbr} - ${gm.away.abbr}` : `${gm.away.abbr} @ ${gm.home.abbr}`,
           playerId: tp.playerId,
           playerName: tp.playerName,
           teamAbbr: tp.teamAbbr,
@@ -66,7 +67,6 @@ export async function GET(req: NextRequest) {
 
   picks.sort((a, b) => b.prop.confidence - a.prop.confidence);
 
-  // Aynı oyuncudan en fazla 1 tercih alıp en iyi 4 maçlık NBA kuponunu çıkar
   const seenPlayers = new Set<number>();
   const couponLegs: NbaDailyPick[] = [];
   for (const p of picks) {
@@ -82,6 +82,7 @@ export async function GET(req: NextRequest) {
   );
 
   return NextResponse.json({
+    league,
     scannedGames: upcoming.length,
     realOddsGames,
     withOdds,
@@ -89,6 +90,6 @@ export async function GET(req: NextRequest) {
       legs: couponLegs,
       totalOdds: Math.round(totalOdds * 100) / 100,
     },
-    allPicks: picks.slice(0, 24),
+    allPicks: picks.slice(0, 28),
   });
 }

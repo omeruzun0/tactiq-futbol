@@ -1,0 +1,242 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import { Award, CheckCircle2, Loader2, RefreshCw, XCircle } from "lucide-react";
+
+interface BacktestRow {
+  id: string;
+  date: string;
+  match: string;
+  market: string;
+  selection: string;
+  confidence: number;
+  probability: number;
+  actual: string;
+  won: boolean;
+}
+
+interface MarketSummary {
+  market: string;
+  won: number;
+  total: number;
+  rate: number;
+}
+
+interface BacktestData {
+  sport: string;
+  days: number;
+  minConf: number;
+  gamesChecked: number;
+  won: number;
+  total: number;
+  rate: number;
+  markets: MarketSummary[];
+  rows: BacktestRow[];
+}
+
+export default function BacktestView() {
+  const [sport, setSport] = useState<"nba" | "euroleague" | "football">("nba");
+  const [days, setDays] = useState<number>(7);
+  const [minConf, setMinConf] = useState<number>(72);
+  const [data, setData] = useState<BacktestData | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const r = await fetch(`/api/backtest?sport=${sport}&days=${days}&minConf=${minConf}`);
+      const d = (await r.json()) as BacktestData;
+      setData(d);
+    } finally {
+      setLoading(false);
+    }
+  }, [sport, days, minConf]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  return (
+    <div className="space-y-5">
+      {/* Üst Filtre Kartı */}
+      <div className="rounded-2xl border border-cyan-500/30 bg-gradient-to-br from-slate-900 via-slate-900 to-cyan-950/20 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="flex items-center gap-2 text-base font-extrabold text-white">
+              <Award className="h-5 w-5 text-cyan-400" />
+              Gerçek Başarı Karnesi (Geçmiş Maç Doğrulaması)
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-400">
+              Son bitmiş maçlarda modelin yüksek güvenli tahminlerinin gerçek maç sonuçlarıyla kaçta kaç tuttuğunu pazar bazında ölçer.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={load}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+            Yenile
+          </button>
+        </div>
+
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <div className="inline-flex rounded-xl border border-slate-700 bg-slate-950 p-1 text-xs">
+            {(
+              [
+                { id: "nba", label: "NBA Oyuncu" },
+                { id: "euroleague", label: "EuroLeague" },
+                { id: "football", label: "Futbol" },
+              ] as const
+            ).map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => setSport(s.id)}
+                className={`rounded-lg px-3 py-1.5 font-bold transition ${
+                  sport === s.id ? "bg-cyan-500 text-slate-950" : "text-slate-300 hover:text-white"
+                }`}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+
+          <select
+            value={days}
+            onChange={(e) => setDays(Number(e.target.value))}
+            className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-semibold text-white"
+          >
+            <option value={7}>Son 7 Gün</option>
+            <option value={14}>Son 14 Gün</option>
+            <option value={30}>Son 30 Gün</option>
+          </select>
+
+          <select
+            value={minConf}
+            onChange={(e) => setMinConf(Number(e.target.value))}
+            className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-semibold text-emerald-400"
+          >
+            <option value={68}>Min. Güven: 68+</option>
+            <option value={72}>Min. Güven: 72+ (Önerilen)</option>
+            <option value={76}>Min. Güven: 76+ (Yüksek)</option>
+            <option value={80}>Min. Güven: 80+ (Elit)</option>
+          </select>
+        </div>
+      </div>
+
+      {loading ? (
+        <div className="flex h-52 items-center justify-center rounded-2xl border border-slate-800 bg-slate-900/50 text-sm text-slate-400">
+          <Loader2 className="mr-2 h-5 w-5 animate-spin text-cyan-400" />
+          Geçmiş maçlar geriye dönük test ediliyor...
+        </div>
+      ) : !data || data.total === 0 ? (
+        <div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-10 text-center text-sm text-slate-400">
+          Bu aralıkta ve güven eşiğinde test edilecek bitmiş maç tahmini bulunamadı. Gün aralığını genişletip veya güven eşiğini düşürüp tekrar dene.
+        </div>
+      ) : (
+        <>
+          {/* Özet Metrik Kartları */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-4 text-center">
+              <div className="text-xs font-semibold text-emerald-300">Genel İsabet Oranı</div>
+              <div className="mt-1 text-3xl font-black text-emerald-400">%{data.rate.toFixed(1)}</div>
+              <div className="text-xs text-slate-300">
+                {data.won} Tuttu / {data.total - data.won} Yattı
+              </div>
+            </div>
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 text-center">
+              <div className="text-xs font-semibold text-slate-400">Test Edilen Tahmin</div>
+              <div className="mt-1 text-3xl font-black text-white">{data.total}</div>
+              <div className="text-xs text-slate-400">Güven ≥ {data.minConf} olanlar</div>
+            </div>
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 text-center">
+              <div className="text-xs font-semibold text-slate-400">İncelenen Bitmiş Maç</div>
+              <div className="mt-1 text-3xl font-black text-cyan-400">{data.gamesChecked}</div>
+              <div className="text-xs text-slate-400">Son {data.days} gün</div>
+            </div>
+          </div>
+
+          {/* Pazar Bazlı Başarı Oranları */}
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+            <h3 className="mb-3 text-sm font-bold text-white">Pazar Bazlı İsabet Oranları</h3>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {data.markets.map((m) => (
+                <div key={m.market} className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-white">{m.market}</span>
+                    <span
+                      className={`font-extrabold ${
+                        m.rate >= 70 ? "text-emerald-400" : m.rate >= 55 ? "text-amber-400" : "text-rose-400"
+                      }`}
+                    >
+                      %{m.rate.toFixed(1)}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                    <div
+                      style={{ width: `${m.rate}%` }}
+                      className={`h-full rounded-full ${
+                        m.rate >= 70 ? "bg-emerald-500" : m.rate >= 55 ? "bg-amber-500" : "bg-rose-500"
+                      }`}
+                    />
+                  </div>
+                  <div className="mt-1 text-[11px] text-slate-400">
+                    {m.won} / {m.total} tuttu
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Tekil Maç Sonuçları Tablosu */}
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+            <h3 className="mb-3 text-sm font-bold text-white">Son Bitmiş Maçlarda Tahmin Sonuçları</h3>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[620px] text-xs">
+                <thead>
+                  <tr className="border-b border-slate-800 text-slate-400">
+                    <th className="py-2 text-left">Tarih / Maç</th>
+                    <th className="py-2 text-left">Pazar</th>
+                    <th className="py-2 text-left">Tahmin</th>
+                    <th className="py-2 text-right">Güven</th>
+                    <th className="py-2 text-right">Gerçekleşen</th>
+                    <th className="py-2 text-center">Sonuç</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.rows.map((r) => (
+                    <tr key={r.id} className="border-t border-slate-800/70">
+                      <td className="py-2 text-slate-200">
+                        <div className="font-semibold">{r.match}</div>
+                        <div className="text-[10px] text-slate-500">
+                          {new Date(r.date).toLocaleDateString("tr-TR", { day: "2-digit", month: "short" })}
+                        </div>
+                      </td>
+                      <td className="py-2 text-slate-400">{r.market}</td>
+                      <td className="py-2 font-bold text-white">{r.selection}</td>
+                      <td className="py-2 text-right font-semibold text-cyan-300">{r.confidence}</td>
+                      <td className="py-2 text-right font-bold text-slate-200">{r.actual}</td>
+                      <td className="py-2 text-center">
+                        {r.won ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-400">
+                            <CheckCircle2 className="h-3 w-3" /> Tuttu
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-400">
+                            <XCircle className="h-3 w-3" /> Yattı
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

@@ -116,7 +116,8 @@ async function main() {
           const min = iMin >= 0 ? num(a.stats[iMin]) : 0;
           if (min <= 0 || !a.athlete?.id) continue;
           const rawPos = String(a.athlete?.position?.abbreviation || "F");
-          out.push({ id: Number(a.athlete.id), name: String(a.athlete.displayName || a.athlete.shortName), rawPos, pos: mapPos(rawPos), starter: Boolean(a.starter), min, pts: iPts >= 0 ? num(a.stats[iPts]) : 0, reb: iReb >= 0 ? num(a.stats[iReb]) : 0, ast: iAst >= 0 ? num(a.stats[iAst]) : 0, fga: iFg >= 0 ? parseMadeAtt(a.stats[iFg])[1] : 0, tpa: iTp >= 0 ? parseMadeAtt(a.stats[iTp])[1] : 0, fta: iFt >= 0 ? parseMadeAtt(a.stats[iFt])[1] : 0, tov: iTo >= 0 ? num(a.stats[iTo]) : 0 });
+          const [tpm, tpa] = iTp >= 0 ? parseMadeAtt(a.stats[iTp]) : [0, 0];
+          out.push({ id: Number(a.athlete.id), name: String(a.athlete.displayName || a.athlete.shortName), rawPos, pos: mapPos(rawPos), starter: Boolean(a.starter), min, pts: iPts >= 0 ? num(a.stats[iPts]) : 0, reb: iReb >= 0 ? num(a.stats[iReb]) : 0, ast: iAst >= 0 ? num(a.stats[iAst]) : 0, tpm, fga: iFg >= 0 ? parseMadeAtt(a.stats[iFg])[1] : 0, tpa, fta: iFt >= 0 ? parseMadeAtt(a.stats[iFt])[1] : 0, tov: iTo >= 0 ? num(a.stats[iTo]) : 0 });
         }
         return out;
       };
