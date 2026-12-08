@@ -234,14 +234,21 @@ export interface AnalyzeOptions {
   missingPlayerIds?: number[];
   odds?: MatchOdds | null;
   bookie?: BookmakerProfile;
+  beforeTs?: number;
 }
 
 export function analyzeMatch(homeId: number, awayId: number, opts: AnalyzeOptions = {}): AnalysisResult {
   const ds = getDataset();
-  const H = ds.teams.get(homeId);
-  const A = ds.teams.get(awayId);
-  if (!H || !A) throw new Error("Takım bulunamadı. Önce verileri senkronize edin.");
-  const now = Date.now();
+  const rawH = ds.teams.get(homeId);
+  const rawA = ds.teams.get(awayId);
+  if (!rawH || !rawA) throw new Error("Takım bulunamadı. Önce verileri senkronize edin.");
+  const H: TeamInfo = opts.beforeTs
+    ? { ...rawH, matches: rawH.matches.filter((m) => m.ts < opts.beforeTs!) }
+    : rawH;
+  const A: TeamInfo = opts.beforeTs
+    ? { ...rawA, matches: rawA.matches.filter((m) => m.ts < opts.beforeTs!) }
+    : rawA;
+  const now = opts.beforeTs ?? Date.now();
   const warnings: string[] = [];
 
   const fx = opts.fixtureId ? ds.fixtures[opts.fixtureId] : undefined;

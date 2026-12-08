@@ -2,8 +2,41 @@ import { NextRequest, NextResponse } from "next/server";
 import { analyzeMatch } from "@/lib/football/analyze";
 import { FINISHED, StoredFixture, loadStore } from "@/lib/football/store";
 import { analyzeNbaGame } from "@/lib/nba/analyze";
+import { fetchNbaGameSummary } from "@/lib/nba/espn";
 import { loadNbaStore } from "@/lib/nba/store";
-import { BasketLeague, NbaPlayerBox, NbaStatKey } from "@/lib/nba/types";
+import { BasketLeague, NbaPlayerBox, NbaStatKey, NbaStoredGame } from "@/lib/nba/types";
+
+type NbaSummaryData = Awaited<ReturnType<typeof fetchNbaGameSummary>>;
+type CachedNbaSummary = Pick<NbaSummaryData, "injuries" | "spread" | "overUnder">;
+
+type G = typeof globalThis & { __btNbaSummaryCache?: Map<number, CachedNbaSummary | null> };
+const g = globalThis as G;
+const summaryCache = (g.__btNbaSummaryCache ??= new Map());
+
+async function getCachedNbaSummary(gm: NbaStoredGame): Promise<CachedNbaSummary | null> {
+  if (summaryCache.has(gm.id)) return summaryCache.get(gm.id) ?? null;
+  try {
+    const s = await fetchNbaGameSummary(gm);
+    const val: CachedNbaSummary = {
+      injuries: s.injuries,
+      spread: s.spread,
+      overUnder: s.overUnder,
+    };
+    summaryCache.set(gm.id, val);
+    return val;
+  } catch {
+    return null;
+  }
+}
+
+async function runPool<T>(items: T[], concurrency: number, fn: (item: T) => Promise<void>) {
+  let i = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+      while (i < items.length) await fn(items[i++]);
+    })
+  );
+}
 
 export const dynamic = "force-dynamic";
 
@@ -37,7 +70,7 @@ function boxStat(p: NbaPlayerBox, stat: NbaStatKey): number {
   return p.reb + p.ast;
 }
 
-function runBasketBacktest(league: BasketLeague, days: number, minConf: number) {
+async function runBasketBacktest(league: BasketLeague, days: number, minConf: number) {
   const store = loadNbaStore(league);
   const cutoff = Date.now() - days * 86400000;
   const finished = Object.values(store.games)
@@ -45,19 +78,34 @@ function runBasketBacktest(league: BasketLeague, days: number, minConf: number) 
     .sort((a, b) => b.ts - a.ts)
     .slice(0, 45);
 
+  // NBA maçlarında /api/nba/game ile birebir aynı sakatlık ve barem verisini kullan
+  const summaries = new Map<number, CachedNbaSummary | null>();
+  if (league === "nba") {
+    await runPool(finished, 10, async (gm) => {
+      summaries.set(gm.id, await getCachedNbaSummary(gm));
+    });
+  }
+
   const rows: BacktestRow[] = [];
   const byMarket = new Map<string, { won: number; total: number }>();
 
   for (const gm of finished) {
     try {
+      const summary = summaries.get(gm.id);
       // analyzeNbaGame zaten beforeTs = gm.ts ile o maçtan ÖNCEKİ verileri kullanır (sıfır veri sızıntısı)
-      const analysis = analyzeNbaGame(gm.id, { league });
+      // ve topPicks yalnızca "En Güçlü Oyuncu Bahisleri" sekmesinde görünen (düşük oranlıları elenmiş) tercihleri döner
+      const analysis = analyzeNbaGame(gm.id, {
+        league,
+        injuries: summary?.injuries,
+        spread: summary?.spread ?? gm.spread,
+        overUnder: summary?.overUnder ?? gm.overUnder,
+      });
       const actualPlayers = new Map<number, NbaPlayerBox>();
       for (const p of [...(gm.players?.home ?? []), ...(gm.players?.away ?? [])]) {
         actualPlayers.set(p.id, p);
       }
 
-      // Her maçtan en yüksek güvenli 5 tercihi test et
+      // Sadece "En Güçlü Oyuncu Bahisleri" sekmesinde görünen ve minConf eşiği geçen tercihler
       const candidates = analysis.topPicks.filter((tp) => tp.prop.confidence >= minConf).slice(0, 6);
       for (const tp of candidates) {
         const box = actualPlayers.get(tp.playerId);
@@ -142,7 +190,14 @@ function runFootballBacktest(days: number, minConf: number) {
 
   for (const fx of finished) {
     try {
-      const analysis = analyzeMatch(fx.home.id, fx.away.id, { fixtureId: fx.id, leagueId: fx.leagueId });
+      // beforeTs: fx.ts ile sadece bu maçtan ÖNCEKİ maçlar kullanılır (sıfır veri sızıntısı)
+      // topPicks zaten "En Güvenilir Tercihler" sekmesindeki minOdds=1.30 ve İddaa barem filtresini uygular
+      const analysis = analyzeMatch(fx.home.id, fx.away.id, {
+        fixtureId: fx.id,
+        leagueId: fx.leagueId,
+        beforeTs: fx.ts,
+        bookie: "iddaa",
+      });
       const picks = analysis.topPicks.filter((p) => p.confidence >= minConf).slice(0, 3);
       for (const p of picks) {
         const res = evalFootballPickActual(fx, p.key);
@@ -208,5 +263,5 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ sport, days, minConf, ...runFootballBacktest(days, minConf) });
   }
   const league: BasketLeague = sport === "euroleague" ? "euroleague" : "nba";
-  return NextResponse.json({ sport: league, days, minConf, ...runBasketBacktest(league, days, minConf) });
+  return NextResponse.json({ sport: league, days, minConf, ...(await runBasketBacktest(league, days, minConf)) });
 }
