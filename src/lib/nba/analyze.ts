@@ -321,7 +321,10 @@ export function analyzeNbaGame(
         const sd = stdDev(vals, seasonAvg, stat === "tpm");
 
         const realProp = findRealProp(propsData, p.name, stat);
-        const line = realProp ? realProp.line : Math.max(0.5, Math.round(seasonAvg) - 0.5);
+        // Gerçek bürolar (Stake/Melbet/DraftKings) ana baremi sezon + son 10 form ortalamasının merkezine (.5) koyar
+        const marketAnchor = 0.6 * seasonAvg + 0.4 * l10Avg;
+        const estLine = Math.max(0.5, Math.floor(marketAnchor) + 0.5);
+        const line = realProp ? realProp.line : estLine;
 
         const pOver = overProbability(projected, sd, line);
         const pUnder = 1 - pOver;
@@ -565,15 +568,27 @@ export function analyzeNbaGame(
   processSide(H, A, "home", homeB2B);
   processSide(A, H, "away", awayB2B);
 
+  const minRotationMin = league === "euroleague" ? 17 : 20;
+  const minEstLines: Record<NbaStatKey, number> =
+    league === "euroleague"
+      ? { pts: 6.5, reb: 3.5, ast: 2.5, tpm: 1.5, pra: 12.5, pr: 9.5, pa: 8.5, ra: 5.5 }
+      : { pts: 8.5, reb: 3.5, ast: 2.5, tpm: 1.5, pra: 14.5, pr: 11.5, pa: 10.5, ra: 5.5 };
+
   const topPicks: NbaGameAnalysis["topPicks"] = [];
   for (const pl of allPlayers) {
     if (pl.missing) continue;
     for (const stat of ALL_NBA_STATS) {
       const pr = pl.props[stat];
-      if (stat === "tpm" && pr.seasonAvg < 0.7 && !pr.isRealLine) continue; // 3'lük atmayan pivotu ele
-      if (pr.bestOdds && pr.bestOdds < 1.30) continue;
-      if (!pr.bestOdds && (pr.bestProb < 56 || pr.bestProb > 85)) continue;
-      if (pr.line < 1.5 && (stat === "pts" || stat === "pra" || stat === "pr" || stat === "pa")) continue;
+      if (pr.isRealLine) {
+        // Canlı bahis sitesi (DraftKings/FanDuel) baremi varsa oynanabilir 1.45 - 2.45 oran bandı
+        if (pr.bestOdds && (pr.bestOdds < 1.45 || pr.bestOdds > 2.45)) continue;
+        if (!pr.bestOdds && (pr.bestProb < 55 || pr.bestProb > 71)) continue;
+      } else {
+        // Tahmini barem: sadece sitelerde gerçekten açılan süre + barem + 1.41+ adil oran (1.20'likleri ele)
+        if (pl.avgMin < minRotationMin) continue;
+        if (pr.line < minEstLines[stat]) continue;
+        if (pr.bestProb < 55 || pr.bestProb > 71) continue;
+      }
       topPicks.push({
         playerId: pl.id,
         playerName: pl.name,

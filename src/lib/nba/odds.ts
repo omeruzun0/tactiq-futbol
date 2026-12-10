@@ -4,7 +4,7 @@ import { NbaPropLine, NbaStatKey } from "./types";
 
 const BASE = "https://api.the-odds-api.com/v4/sports/basketball_nba";
 const EVENTS_TTL_MS = 30 * 60 * 1000; // 30 dk (0 kredi)
-const PROPS_TTL_MS = 60 * 60 * 1000; // 60 dk (3 kredi/maç kotasını korur)
+const PROPS_TTL_MS = 180 * 60 * 1000; // 3 saat (kota dostu önbellek)
 
 interface OddsEventRef {
   id: string;
