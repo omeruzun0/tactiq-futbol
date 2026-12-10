@@ -28,7 +28,7 @@ export async function GET(req: NextRequest) {
       league === "nba" ? fetchNbaGameSummary(gm).catch(() => null) : Promise.resolve(null),
       league === "nba"
         ? fetchNbaPlayerProps(gm.home.name, gm.away.name, allowOddsFetch)
-        : Promise.resolve({ source: null, byPlayer: new Map(), remainingCredits: undefined }),
+        : Promise.resolve({ source: null, byPlayer: new Map(), remainingCredits: undefined, error: undefined }),
     ]);
 
     const missingParam = sp.get("missing");
@@ -52,6 +52,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       ...result,
       remainingCredits: propsData.remainingCredits ?? null,
+      oddsError: propsData.error ?? null,
     });
   } catch (err) {
     return NextResponse.json(

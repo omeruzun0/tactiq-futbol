@@ -65,6 +65,9 @@ interface NbaPicksResponse {
   scannedGames: number;
   realOddsGames: number;
   withOdds: boolean;
+  usedFallback?: boolean;
+  oddsError?: string | null;
+  remainingCredits?: number | null;
   coupon: { legs: NbaDailyPick[]; totalOdds: number };
   allPicks: NbaDailyPick[];
 }
@@ -404,7 +407,9 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
   const [status, setStatus] = useState<NbaStatus | null>(null);
   const [games, setGames] = useState<NbaCatalogGame[]>([]);
   const [selectedGameId, setSelectedGameId] = useState<number | null>(null);
-  const [analysis, setAnalysis] = useState<(NbaGameAnalysis & { remainingCredits?: number | null }) | null>(null);
+  const [analysis, setAnalysis] = useState<
+    (NbaGameAnalysis & { remainingCredits?: number | null; oddsError?: string | null }) | null
+  >(null);
   const [selectedPlayerId, setSelectedPlayerId] = useState<number | null>(null);
   const [gameTab, setGameTab] = useState<"picks" | "players" | "injuries" | "style">("picks");
   const [statFilter, setStatFilter] = useState<"all" | NbaStatKey>("all");
@@ -735,6 +740,13 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                         </span>
                       ))}
                     </div>
+                  </div>
+                )}
+
+                {analysis.oddsError && (
+                  <div className="mt-3 flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+                    <span>{analysis.oddsError}</span>
                   </div>
                 )}
               </div>
@@ -1189,6 +1201,18 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                     ))}
                   </div>
                 </div>
+                {daily?.oddsError && (
+                  <div className="mt-3 flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+                    <span>{daily.oddsError}</span>
+                  </div>
+                )}
+                {daily?.remainingCredits !== undefined && daily?.remainingCredits !== null && (
+                  <div className="mt-2 text-[11px] text-emerald-300">
+                    Canlı oran bağlantısı aktif ({daily.realOddsGames} maç) • Kalan The Odds API kredisi:{" "}
+                    <strong>{daily.remainingCredits}</strong>
+                  </div>
+                )}
               </div>
 
               {loadingDaily ? (

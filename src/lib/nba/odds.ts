@@ -3,8 +3,8 @@ import { loadConfig } from "../football/store";
 import { NbaPropLine, NbaStatKey } from "./types";
 
 const BASE = "https://api.the-odds-api.com/v4/sports/basketball_nba";
-const EVENTS_TTL_MS = 30 * 60 * 1000; // 30 dk (0 kredi)
-const PROPS_TTL_MS = 180 * 60 * 1000; // 3 saat (kota dostu önbellek)
+const EVENTS_TTL_MS = 60 * 60 * 1000; // 60 dk (0 kredi)
+const PROPS_TTL_MS = 240 * 60 * 1000; // 4 saat (kota dostu önbellek)
 
 interface OddsEventRef {
   id: string;
@@ -18,6 +18,7 @@ export interface NbaGamePropsResult {
   /** key: normalized player name -> stat -> NbaPropLine */
   byPlayer: Map<string, Partial<Record<NbaStatKey, NbaPropLine>>>;
   remainingCredits?: number;
+  error?: string;
 }
 
 type G = typeof globalThis & {
@@ -46,15 +47,20 @@ function teamMatches(a: string, b: string): boolean {
   return la.length >= 4 && la === lb;
 }
 
-async function getNbaEvents(apiKey: string): Promise<OddsEventRef[]> {
+async function getNbaEvents(apiKey: string): Promise<{ events: OddsEventRef[]; error?: string }> {
   if (g.__nbaEventsCache && g.__nbaEventsCache.expiresAt > Date.now()) {
-    return g.__nbaEventsCache.events;
+    return { events: g.__nbaEventsCache.events };
   }
   const res = await fetch(`${BASE}/events?apiKey=${encodeURIComponent(apiKey)}`, { cache: "no-store" });
-  if (!res.ok) return [];
+  if (!res.ok) {
+    if (res.status === 401 || res.status === 429) {
+      return { events: [], error: "The Odds API aylık kredi kotası doldu veya anahtar geçersiz (HTTP " + res.status + ")." };
+    }
+    return { events: [], error: `The Odds API bağlantı hatası (HTTP ${res.status}).` };
+  }
   const events = (await res.json()) as OddsEventRef[];
   g.__nbaEventsCache = { expiresAt: Date.now() + EVENTS_TTL_MS, events };
-  return events;
+  return { events };
 }
 
 const MARKET_MAP: Record<string, NbaStatKey> = {
@@ -85,11 +91,17 @@ export async function fetchNbaPlayerProps(
 
   const empty: NbaGamePropsResult = { source: null, byPlayer: new Map() };
   const apiKey = loadConfig().oddsApiKey;
-  if (!apiKey || !allowNetwork) return empty;
+  if (!apiKey) {
+    return allowNetwork
+      ? { ...empty, error: "The Odds API anahtarı tanımlı değil (Ayarlar'dan ekleyebilirsin)." }
+      : empty;
+  }
+  if (!allowNetwork) return empty;
 
   try {
-    const events = await getNbaEvents(apiKey);
-    const ev = events.find(
+    const evRes = await getNbaEvents(apiKey);
+    if (evRes.error) return { ...empty, error: evRes.error };
+    const ev = evRes.events.find(
       (e) => teamMatches(e.home_team, homeName) && teamMatches(e.away_team, awayName)
     );
     if (!ev) return empty;
@@ -101,12 +113,18 @@ export async function fetchNbaPlayerProps(
       oddsFormat: "decimal",
     });
     const res = await fetch(`${BASE}/events/${ev.id}/odds?${qs}`, { cache: "no-store" });
-    if (!res.ok) return empty;
+    if (!res.ok) {
+      const errMsg =
+        res.status === 401 || res.status === 429
+          ? "The Odds API aylık kredi kotası doldu (HTTP " + res.status + "). Ayarlar'dan yeni anahtar girebilir veya planı yükseltebilirsin."
+          : `The Odds API hatası (HTTP ${res.status}).`;
+      return { ...empty, error: errMsg };
+    }
 
     const remainingCredits = Number(res.headers.get("x-requests-remaining")) || undefined;
     const j: any = await res.json();
     const bookmakers: any[] = j?.bookmakers || [];
-    if (!bookmakers.length) return empty;
+    if (!bookmakers.length) return { ...empty, remainingCredits };
 
     // En iyi bookmaker'ı seç (DraftKings / FanDuel öncelikli)
     bookmakers.sort((a, b) => {

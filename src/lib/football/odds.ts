@@ -7,7 +7,7 @@ const ESPN_BASE = "https://site.api.espn.com/apis/site/v2/sports/soccer";
 const ODDS_API_BASE = "https://api.the-odds-api.com/v4/sports";
 
 const ESPN_TTL_MS = 10 * 60 * 1000; // 10 dk
-const ODDS_API_TTL_MS = 30 * 60 * 1000; // 30 dk (aylık 500 istek kotasını korur)
+const ODDS_API_TTL_MS = 180 * 60 * 1000; // 3 saat (aylık 500 istek kotasını korur)
 
 interface OddsApiEvent {
   home_team: string;

@@ -73,14 +73,23 @@ export async function GET(req: NextRequest) {
   }
 
   const picks: NbaDailyPick[] = [];
+  const fallbackPicks: NbaDailyPick[] = [];
   let realOddsGames = 0;
+  let oddsError: string | null = null;
+  let remainingCredits: number | null = null;
+  let oddsAttempts = 0;
 
   for (const gm of upcoming) {
     try {
-      const propsData =
+      // Kredi tasarrufu: canlı barem taramasında yalnızca sıradaki en yakın 6 maç çekilir ve hata varsa durulur
+      const shouldFetchOdds: boolean = league === "nba" && withOdds && !oddsError && oddsAttempts < 6;
+      if (shouldFetchOdds) oddsAttempts++;
+      const propsData: Awaited<ReturnType<typeof fetchNbaPlayerProps>> =
         league === "nba"
-          ? await fetchNbaPlayerProps(gm.home.name, gm.away.name, withOdds)
-          : { source: null, byPlayer: new Map() };
+          ? await fetchNbaPlayerProps(gm.home.name, gm.away.name, shouldFetchOdds)
+          : { source: null, byPlayer: new Map(), remainingCredits: undefined, error: undefined };
+      if (propsData.error && !oddsError) oddsError = propsData.error;
+      if (propsData.remainingCredits !== undefined) remainingCredits = propsData.remainingCredits;
       if (propsData.byPlayer.size > 0) realOddsGames++;
 
       const summary = summaries.get(gm.id);
@@ -103,12 +112,11 @@ export async function GET(req: NextRequest) {
         if (injuredOrQuestionable.has(tp.playerId)) continue;
         if (statFilter !== "all" && tp.prop.stat !== statFilter) continue;
         if (dirFilter !== "all" && tp.prop.bestSide !== dirFilter) continue;
-        if (withOdds && !tp.prop.isRealLine) continue;
         const isB2B =
           tp.teamAbbr === analysis.home.abbr
             ? analysis.home.isBackToBack
             : analysis.away.isBackToBack;
-        picks.push({
+        const item: NbaDailyPick = {
           gameId: gm.id,
           date: gm.date,
           matchLabel: league === "euroleague" ? `${gm.home.abbr} - ${gm.away.abbr}` : `${gm.away.abbr} @ ${gm.home.abbr}`,
@@ -119,20 +127,30 @@ export async function GET(req: NextRequest) {
           blowoutRisk: analysis.game.blowoutRisk,
           isB2B,
           prop: tp.prop,
-        });
+        };
+        fallbackPicks.push(item);
+        if (!withOdds || tp.prop.isRealLine) {
+          picks.push(item);
+        }
       }
     } catch {
       // yoksay
     }
   }
 
-  picks.sort((a, b) => b.prop.confidence - a.prop.confidence);
+  // Canlı barem açılamadıysa (kota doldu veya maçlar henüz açılmadı) boş ekran göstermek yerine tahmini baremlerle devam et
+  const usedFallback = withOdds && picks.length === 0 && fallbackPicks.length > 0;
+  if (usedFallback && !oddsError) {
+    oddsError = "Bu maçların canlı oyuncu baremleri ABD bürolarında (DraftKings/FanDuel) henüz açılmamış — tahmini piyasa baremleri gösteriliyor.";
+  }
+  const activeList = usedFallback ? fallbackPicks : picks;
+  activeList.sort((a, b) => b.prop.confidence - a.prop.confidence);
 
   // Önce her farklı maçın en yüksek güvenli #1 sağlıklı tercihini kupona al
   const seenGames = new Set<number>();
   const seenPlayers = new Set<number>();
   const couponLegs: NbaDailyPick[] = [];
-  for (const p of picks) {
+  for (const p of activeList) {
     if (seenGames.has(p.gameId) || seenPlayers.has(p.playerId)) continue;
     seenGames.add(p.gameId);
     seenPlayers.add(p.playerId);
@@ -141,7 +159,7 @@ export async function GET(req: NextRequest) {
   }
   // Eğer bültende 4'ten az maç varsa kalan boşlukları farklı oyuncularla tamamla
   if (couponLegs.length < 4) {
-    for (const p of picks) {
+    for (const p of activeList) {
       if (seenPlayers.has(p.playerId)) continue;
       seenPlayers.add(p.playerId);
       couponLegs.push(p);
@@ -159,10 +177,13 @@ export async function GET(req: NextRequest) {
     scannedGames: upcoming.length,
     realOddsGames,
     withOdds,
+    usedFallback,
+    oddsError,
+    remainingCredits,
     coupon: {
       legs: couponLegs,
       totalOdds: Math.round(totalOdds * 100) / 100,
     },
-    allPicks: picks.slice(0, 28),
+    allPicks: activeList.slice(0, 28),
   });
 }
