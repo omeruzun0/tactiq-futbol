@@ -50,6 +50,7 @@ export async function GET(req: NextRequest) {
   const defaultDays = league === "euroleague" ? 7 : 2;
   const days = Math.min(10, Math.max(1, Number(sp.get("days") || defaultDays)));
   const statFilter = (sp.get("stat") || "all") as "all" | NbaStatKey;
+  const dirFilter = (sp.get("dir") || "all") as "all" | "over" | "under";
   const withOdds = league === "nba" && sp.get("withOdds") === "1";
 
   const store = loadNbaStore(league);
@@ -101,6 +102,7 @@ export async function GET(req: NextRequest) {
       for (const tp of analysis.topPicks) {
         if (injuredOrQuestionable.has(tp.playerId)) continue;
         if (statFilter !== "all" && tp.prop.stat !== statFilter) continue;
+        if (dirFilter !== "all" && tp.prop.bestSide !== dirFilter) continue;
         if (withOdds && !tp.prop.isRealLine) continue;
         const isB2B =
           tp.teamAbbr === analysis.home.abbr

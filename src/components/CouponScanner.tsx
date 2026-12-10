@@ -54,6 +54,7 @@ export default function CouponScanner({
   const [legs, setLegs] = useState<number>(4);
   const [mode, setMode] = useState<"all" | "real_odds" | "stats">("all");
   const [group, setGroup] = useState<string>("all");
+  const [dir, setDir] = useState<"all" | "over" | "under">("all");
   const [data, setData] = useState<CouponResponse | null>(null);
   const [onlyHighStake, setOnlyHighStake] = useState(false);
   const [loading, setLoading] = useState<boolean>(true);
@@ -69,6 +70,7 @@ export default function CouponScanner({
         legs: String(legs),
         mode,
         group,
+        dir,
         bookie,
       });
       const r = await fetch(`/api/coupon?${qs}`);
@@ -80,7 +82,7 @@ export default function CouponScanner({
     } finally {
       setLoading(false);
     }
-  }, [days, minOdds, legs, mode, group, bookie]);
+  }, [days, minOdds, legs, mode, group, dir, bookie]);
 
   useEffect(() => {
     scan();
@@ -207,6 +209,26 @@ export default function CouponScanner({
               {g.label}
             </button>
           ))}
+          <div className="ml-auto inline-flex rounded-full border border-slate-800 bg-slate-950 p-0.5 text-[11px]">
+            {(
+              [
+                { id: "all", label: "Üst+Alt" },
+                { id: "over", label: "Sadece Üst" },
+                { id: "under", label: "Sadece Alt" },
+              ] as const
+            ).map((d) => (
+              <button
+                key={d.id}
+                type="button"
+                onClick={() => setDir(d.id)}
+                className={`rounded-full px-2.5 py-0.5 font-semibold transition ${
+                  dir === d.id ? "bg-cyan-500 text-slate-950" : "text-slate-400 hover:text-white"
+                }`}
+              >
+                {d.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 

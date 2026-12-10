@@ -397,6 +397,7 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
   const [selectedPlayerId, setSelectedPlayerId] = useState<number | null>(null);
   const [gameTab, setGameTab] = useState<"picks" | "players" | "injuries" | "style">("picks");
   const [statFilter, setStatFilter] = useState<"all" | NbaStatKey>("all");
+  const [sideFilter, setSideFilter] = useState<"all" | "over" | "under">("all");
   const [onlyHighStake, setOnlyHighStake] = useState(false);
   const [loadingGame, setLoadingGame] = useState(false);
 
@@ -404,6 +405,7 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
   const [daily, setDaily] = useState<NbaPicksResponse | null>(null);
   const [loadingDaily, setLoadingDaily] = useState(false);
   const [dailyStat, setDailyStat] = useState<"all" | NbaStatKey>("all");
+  const [dailyDir, setDailyDir] = useState<"all" | "over" | "under">("all");
   const [dailyOnlyHigh, setDailyOnlyHigh] = useState(false);
 
   const loadStatus = useCallback(async () => {
@@ -420,12 +422,12 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
   }, [league, isEuro]);
 
   const loadDaily = useCallback(
-    async (stat: "all" | NbaStatKey, withOdds = false) => {
+    async (stat: "all" | NbaStatKey, withOdds = false, dir: "all" | "over" | "under" = "all") => {
       setLoadingDaily(true);
       try {
         const useOdds = !isEuro && withOdds;
         const r = await fetch(
-          `/api/nba/picks?league=${league}&days=${isEuro ? 7 : 2}&stat=${stat}&withOdds=${useOdds ? "1" : "0"}`
+          `/api/nba/picks?league=${league}&days=${isEuro ? 7 : 2}&stat=${stat}&dir=${dir}&withOdds=${useOdds ? "1" : "0"}`
         );
         const d = (await r.json()) as NbaPicksResponse;
         setDaily(d);
@@ -758,7 +760,11 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
 
               {gameTab === "picks" && (() => {
                 const enrichedPicks = analysis.topPicks
-                  .filter((tp) => statFilter === "all" || tp.prop.stat === statFilter)
+                  .filter(
+                    (tp) =>
+                      (statFilter === "all" || tp.prop.stat === statFilter) &&
+                      (sideFilter === "all" || tp.prop.bestSide === sideFilter)
+                  )
                   .map((tp) => {
                     const isB2B =
                       tp.teamAbbr === analysis.home.abbr
@@ -817,6 +823,26 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                         {f.label}
                       </button>
                     ))}
+                    <div className="ml-auto inline-flex rounded-full border border-slate-800 bg-slate-950 p-0.5 text-[11px]">
+                      {(
+                        [
+                          { id: "all", label: "Üst+Alt" },
+                          { id: "over", label: "Sadece Üst" },
+                          { id: "under", label: "Sadece Alt" },
+                        ] as const
+                      ).map((d) => (
+                        <button
+                          key={d.id}
+                          type="button"
+                          onClick={() => setSideFilter(d.id)}
+                          className={`rounded-full px-2.5 py-0.5 font-semibold transition ${
+                            sideFilter === d.id ? "bg-cyan-500 text-slate-950" : "text-slate-400 hover:text-white"
+                          }`}
+                        >
+                          {d.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
 
                   {shownPicks.length === 0 ? (
@@ -1056,7 +1082,7 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
-                      onClick={() => loadDaily(dailyStat, false)}
+                      onClick={() => loadDaily(dailyStat, false, dailyDir)}
                       disabled={loadingDaily}
                       className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800"
                     >
@@ -1066,7 +1092,7 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                     {!isEuro && (
                       <button
                         type="button"
-                        onClick={() => loadDaily(dailyStat, true)}
+                        onClick={() => loadDaily(dailyStat, true, dailyDir)}
                         disabled={loadingDaily}
                         className="inline-flex items-center gap-1.5 rounded-xl bg-orange-500 px-3.5 py-2 text-xs font-extrabold text-slate-950 hover:bg-orange-400"
                       >
@@ -1117,7 +1143,7 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                       type="button"
                       onClick={() => {
                         setDailyStat(f.id);
-                        loadDaily(f.id, false);
+                        loadDaily(f.id, false, dailyDir);
                       }}
                       className={`rounded-full px-3 py-1 text-xs font-semibold ${
                         dailyStat === f.id
@@ -1128,6 +1154,29 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                       {f.label}
                     </button>
                   ))}
+                  <div className="ml-auto inline-flex rounded-full border border-slate-800 bg-slate-950 p-0.5 text-[11px]">
+                    {(
+                      [
+                        { id: "all", label: "Üst+Alt" },
+                        { id: "over", label: "Sadece Üst" },
+                        { id: "under", label: "Sadece Alt" },
+                      ] as const
+                    ).map((d) => (
+                      <button
+                        key={d.id}
+                        type="button"
+                        onClick={() => {
+                          setDailyDir(d.id);
+                          loadDaily(dailyStat, false, d.id);
+                        }}
+                        className={`rounded-full px-2.5 py-0.5 font-semibold transition ${
+                          dailyDir === d.id ? "bg-cyan-500 text-slate-950" : "text-slate-400 hover:text-white"
+                        }`}
+                      >
+                        {d.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
 

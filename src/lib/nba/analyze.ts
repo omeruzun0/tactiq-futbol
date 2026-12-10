@@ -332,9 +332,9 @@ export function analyzeNbaGame(
         const sd = stdDev(vals, seasonAvg, stat === "tpm");
 
         const realProp = findRealProp(propsData, p.name, stat);
-        // Gerçek bürolar (Stake/Melbet/DraftKings) ana baremi sezon + son 10 form ortalamasının merkezine (.5) koyar
+        // Gerçek bürolar (Stake/Melbet/DraftKings) ana baremi sağa çarpık dağılımın medyanına (ort - 0.25) koyar
         const marketAnchor = 0.6 * seasonAvg + 0.4 * l10Avg;
-        const estLine = Math.max(0.5, Math.floor(marketAnchor) + 0.5);
+        const estLine = Math.max(0.5, Math.floor(marketAnchor - 0.25) + 0.5);
         const line = realProp ? realProp.line : estLine;
 
         const pOver = overProbability(projected, sd, line);

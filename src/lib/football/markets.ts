@@ -242,11 +242,12 @@ function isPlayableLine(
     return Math.abs(line - fam.mean) <= 1.05;
   }
 
-  // 1xBet / Melbet gerçek ana barem penceresi (ortalamadan uzak, sitelerde açılmayan hayalet baremleri engeller)
+  // 1xBet / Melbet gerçek ana barem penceresi (sağa çarpık dağılımlarda medyan = mean - 0.35 etrafında Üst/Alt dengeli)
+  const med = fam.mean - 0.35;
   if (fam.key === "shots:total" || fam.key === "fouls:total" || fam.key === "corners:total") {
-    return Math.abs(line - fam.mean) <= 1.55;
+    return Math.abs(line - med) <= 1.6;
   }
-  return Math.abs(line - fam.mean) <= 1.05;
+  return Math.abs(line - med) <= 1.15;
 }
 
 /** Seçili bahis sitesinin marjına göre beklenen piyasa oranı (İddaa ~%11, 1xBet/Melbet ~%4.5) */
@@ -263,6 +264,7 @@ export interface RankOptions {
   mode?: "all" | "real_odds" | "stats";
   bookie?: BookmakerProfile;
   group?: string;
+  dir?: "all" | "over" | "under";
 }
 
 /**
@@ -280,6 +282,7 @@ export function rankTopPicks(
   const mode = opts.mode ?? "all";
   const bookie = opts.bookie ?? "international";
   const groupFilter = opts.group && opts.group !== "all" ? opts.group : null;
+  const dirFilter = opts.dir && opts.dir !== "all" ? opts.dir : null;
   const odds = opts.odds;
 
   const best = new Map<string, EvaluatedPick>();
@@ -333,12 +336,14 @@ export function rankTopPicks(
     const isStat = fam.group !== "Goller" && fam.group !== "Maç Sonucu";
     for (const line of fam.lines) {
       if (!isPlayableLine(fam, line, odds, bookie)) continue;
-      consider(fam.key, evaluateCountLine(fam, line, "over", odds), isStat);
-      consider(fam.key, evaluateCountLine(fam, line, "under", odds), isStat);
+      if (!dirFilter || dirFilter === "over") consider(fam.key, evaluateCountLine(fam, line, "over", odds), isStat);
+      if (!dirFilter || dirFilter === "under") consider(fam.key, evaluateCountLine(fam, line, "under", odds), isStat);
     }
   }
-  for (const sel of outcomes) {
-    consider(sel.market, evaluateOutcome(sel, odds), false);
+  if (!dirFilter) {
+    for (const sel of outcomes) {
+      consider(sel.market, evaluateOutcome(sel, odds), false);
+    }
   }
 
   return [...best.values()]

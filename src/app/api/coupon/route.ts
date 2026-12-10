@@ -33,6 +33,7 @@ export async function GET(req: NextRequest) {
   const legs = Math.min(8, Math.max(2, Number(sp.get("legs") || 4)));
   const mode = (sp.get("mode") || "all") as "all" | "real_odds" | "stats";
   const group = sp.get("group") || "all";
+  const dir = (sp.get("dir") || "all") as "all" | "over" | "under";
   const bookie = sp.get("bookie") === "iddaa" ? "iddaa" : "international";
 
   const store = loadStore();
@@ -88,6 +89,7 @@ export async function GET(req: NextRequest) {
         mode,
         bookie,
         group,
+        dir,
       });
 
       if (picks.length === 0) continue;
