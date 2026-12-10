@@ -181,7 +181,7 @@ function isPlayableLine(
   fam: CountFamily,
   line: number,
   odds?: MatchOdds | null,
-  bookie: BookmakerProfile = "iddaa"
+  bookie: BookmakerProfile = "international"
 ): boolean {
   // İlk yarı istatistik çizgileri (İY 1.5 korner vb.) çoğu sitede açılmadığı için otomatik öneriye girmez
   if (fam.period === "ht" && !fam.key.startsWith("htGoals:")) return false;
@@ -190,11 +190,14 @@ function isPlayableLine(
     if (odds?.totalLine && line === odds.totalLine) return true;
     return line >= 1.5 && line <= 3.5;
   }
-  if (fam.key === "goals:home" || fam.key === "goals:away" || fam.key.startsWith("htGoals:")) {
+  if (fam.key === "goals:home" || fam.key === "goals:away") {
+    return bookie === "international" ? line >= 0.5 && line <= 2.5 : line === 0.5 || line === 1.5;
+  }
+  if (fam.key.startsWith("htGoals:")) {
     return line === 0.5 || line === 1.5;
   }
 
-  // Takım kornerinde 0.5 / 1.5 gibi sitelerde açılmayan çizgileri engelle
+  // 1xBet / Melbet gerçek oynanabilir barem aralıkları
   if (fam.key === "corners:home" || fam.key === "corners:away") {
     if (line < 2.5 || line > 7.5) return false;
   }
@@ -207,6 +210,30 @@ function isPlayableLine(
   if (fam.key === "yellow:home" || fam.key === "yellow:away") {
     if (line < 1.5 || line > 3.5) return false;
   }
+  if (fam.key === "fouls:total") {
+    if (line < 18.5 || line > 30.5) return false;
+  }
+  if (fam.key === "fouls:home" || fam.key === "fouls:away") {
+    if (line < 8.5 || line > 16.5) return false;
+  }
+  if (fam.key === "shots:total") {
+    if (line < 18.5 || line > 30.5) return false;
+  }
+  if (fam.key === "shots:home" || fam.key === "shots:away") {
+    if (line < 7.5 || line > 17.5) return false;
+  }
+  if (fam.key === "sot:total") {
+    if (line < 6.5 || line > 12.5) return false;
+  }
+  if (fam.key === "sot:home" || fam.key === "sot:away") {
+    if (line < 2.5 || line > 6.5) return false;
+  }
+  if (fam.key === "offsides:total") {
+    if (line < 1.5 || line > 5.5) return false;
+  }
+  if (fam.key === "offsides:home" || fam.key === "offsides:away") {
+    if (line < 1.5 || line > 3.5) return false;
+  }
 
   if (bookie === "iddaa") {
     if (fam.key === "corners:total") return line >= 8.5 && line <= 11.5;
@@ -215,10 +242,11 @@ function isPlayableLine(
     return Math.abs(line - fam.mean) <= 1.05;
   }
 
-  return Math.abs(line - fam.mean) <= 1.55;
+  // 1xBet / Melbet ana barem penceresi
+  return Math.abs(line - fam.mean) <= 1.65;
 }
 
-/** Seçili bahis sitesinin marjına göre beklenen piyasa oranı (İddaa ~%11, Uluslararası ~%4.5) */
+/** Seçili bahis sitesinin marjına göre beklenen piyasa oranı (İddaa ~%11, 1xBet/Melbet ~%4.5) */
 export function estimatedSiteOdds(fairOdds: number, bookie: BookmakerProfile): number {
   const payout = bookie === "iddaa" ? 0.89 : 0.955;
   return Math.max(1.02, Math.round(fairOdds * payout * 100) / 100);
@@ -231,11 +259,12 @@ export interface RankOptions {
   odds?: MatchOdds | null;
   mode?: "all" | "real_odds" | "stats";
   bookie?: BookmakerProfile;
+  group?: string;
 }
 
 /**
- * Her pazar ailesinden seçili bahis sitesinde gerçekten karşılığı olan barem ve
- * oran bandındaki en güvenilir seçimi bulur ve güven puanına göre sıralar.
+ * Her pazar ailesinden seçili bahis sitesinde (1xBet/Melbet veya İddaa) gerçekten karşılığı olan
+ * barem ve oran bandındaki en güvenilir seçimi bulur ve güven puanına göre sıralar.
  */
 export function rankTopPicks(
   families: CountFamily[],
@@ -243,16 +272,19 @@ export function rankTopPicks(
   opts: RankOptions = {}
 ): EvaluatedPick[] {
   const limit = opts.limit ?? 12;
-  const minOdds = opts.minOdds ?? 1.30;
+  const minOdds = opts.minOdds ?? 1.40;
   const maxOdds = opts.maxOdds ?? 2.60;
   const mode = opts.mode ?? "all";
-  const bookie = opts.bookie ?? "iddaa";
+  const bookie = opts.bookie ?? "international";
+  const groupFilter = opts.group && opts.group !== "all" ? opts.group : null;
   const odds = opts.odds;
 
   const best = new Map<string, EvaluatedPick>();
 
   const consider = (familyKey: string, rawPick: EvaluatedPick, isStatMarket: boolean) => {
-    // İddaa profilindeysek canlı uluslararası oranı İddaa marjına uyarla (~%6.5 düşüş), yoksa direkt kullan
+    if (groupFilter && rawPick.group !== groupFilter) return;
+
+    // İddaa profilindeysek canlı uluslararası oranı İddaa marjına uyarla (~%6.5 düşüş), 1xBet/Melbet'te direkt kullan
     const pick: EvaluatedPick =
       rawPick.bookOdds && bookie === "iddaa"
         ? {
@@ -266,18 +298,22 @@ export function rankTopPicks(
     if (mode === "real_odds" && !pick.bookOdds) return;
     if (mode === "stats" && !isStatMarket) return;
 
+    // Piyasa oranıyla model arasında gerçekçi olmayan aşırı sapma (+24% üstü) varsa küçük örneklem gürültüsüdür — ele
+    if (pick.bookOdds && pick.valueEdge !== undefined && pick.valueEdge > 24) return;
+
     const effectiveOdds = pick.bookOdds ?? estimatedSiteOdds(pick.fairOdds, bookie);
     if (effectiveOdds < minOdds || effectiveOdds > maxOdds) return;
 
-    if (pick.probability < 42) return;
+    if (pick.probability < 45) return;
 
     const enriched: EvaluatedPick = pick.bookOdds
       ? pick
       : { ...pick, fairOdds: effectiveOdds };
 
     const cur = best.get(familyKey);
+    // Tüm pazarlar (Gol, KG, MS, Korner, Faul, Şut, Kart, Ofsayt) eşit şartlarda yarışır
     const score = (x: EvaluatedPick) =>
-      x.confidence + (x.bookOdds ? 2 : 0) + (x.valueEdge && x.valueEdge > 0 ? Math.min(4, x.valueEdge * 0.4) : 0);
+      x.confidence + (x.valueEdge && x.valueEdge > 0 ? Math.min(2.5, x.valueEdge * 0.25) : 0);
 
     if (!cur || score(enriched) > score(cur)) best.set(familyKey, enriched);
   };
@@ -296,8 +332,8 @@ export function rankTopPicks(
 
   return [...best.values()]
     .sort((a, b) => {
-      const sa = a.confidence + (a.valueEdge && a.valueEdge > 0 ? Math.min(4, a.valueEdge * 0.4) : 0);
-      const sb = b.confidence + (b.valueEdge && b.valueEdge > 0 ? Math.min(4, b.valueEdge * 0.4) : 0);
+      const sa = a.confidence + (a.valueEdge && a.valueEdge > 0 ? Math.min(2.5, a.valueEdge * 0.25) : 0);
+      const sb = b.confidence + (b.valueEdge && b.valueEdge > 0 ? Math.min(2.5, b.valueEdge * 0.25) : 0);
       return sb - sa;
     })
     .slice(0, limit);

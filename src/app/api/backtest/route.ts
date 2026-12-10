@@ -196,7 +196,7 @@ function runFootballBacktest(days: number, minConf: number) {
         fixtureId: fx.id,
         leagueId: fx.leagueId,
         beforeTs: fx.ts,
-        bookie: "iddaa",
+        bookie: "international",
       });
       const picks = analysis.topPicks.filter((p) => p.confidence >= minConf).slice(0, 3);
       for (const p of picks) {

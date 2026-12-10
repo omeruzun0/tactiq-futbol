@@ -34,11 +34,11 @@ export default function Dashboard() {
   const [error, setError] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [sport, setSport] = useState<"football" | "nba" | "euroleague" | "backtest">("football");
-  const [bookie, setBookie] = useState<BookmakerProfile>("iddaa");
+  const [bookie, setBookie] = useState<BookmakerProfile>("international");
 
   useEffect(() => {
     try {
-      const saved = localStorage.getItem("bookie_profile");
+      const saved = localStorage.getItem("bookie_profile_v2");
       if (saved === "iddaa" || saved === "international") setBookie(saved);
     } catch {
       // yoksay
@@ -48,7 +48,7 @@ export default function Dashboard() {
   const changeBookie = (next: BookmakerProfile) => {
     setBookie(next);
     try {
-      localStorage.setItem("bookie_profile", next);
+      localStorage.setItem("bookie_profile_v2", next);
     } catch {
       // yoksay
     }

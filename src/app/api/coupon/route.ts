@@ -29,10 +29,11 @@ export interface ScannedMatchPick {
 export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
   const days = Math.min(7, Math.max(1, Number(sp.get("days") || 2)));
-  const minOdds = Math.min(3.0, Math.max(1.15, Number(sp.get("minOdds") || 1.35)));
+  const minOdds = Math.min(3.0, Math.max(1.15, Number(sp.get("minOdds") || 1.45)));
   const legs = Math.min(8, Math.max(2, Number(sp.get("legs") || 4)));
   const mode = (sp.get("mode") || "all") as "all" | "real_odds" | "stats";
-  const bookie = sp.get("bookie") === "international" ? "international" : "iddaa";
+  const group = sp.get("group") || "all";
+  const bookie = sp.get("bookie") === "iddaa" ? "iddaa" : "international";
 
   const store = loadStore();
   const ds = getDataset();
@@ -43,16 +44,15 @@ export async function GET(req: NextRequest) {
   const until = now + days * 86400000;
 
   const upcoming = Object.values(store.fixtures)
-    .filter(
-      (f) =>
-        f.ts >= startOfToday.getTime() &&
-        f.ts <= until &&
-        UPCOMING.has(f.status) &&
-        ds.teams.has(f.home.id) &&
-        ds.teams.has(f.away.id)
-    )
+    .filter((f) => {
+      if (f.ts < startOfToday.getTime() || f.ts > until || !UPCOMING.has(f.status)) return false;
+      const h = ds.teams.get(f.home.id);
+      const a = ds.teams.get(f.away.id);
+      // En az 5 maçlık verisi olan takımlar (küçük örneklem gürültüsünü önler)
+      return Boolean(h && a && h.matches.length >= 5 && a.matches.length >= 5);
+    })
     .sort((a, b) => a.ts - b.ts)
-    .slice(0, 28);
+    .slice(0, 32);
 
   // Paralel (6'lı) olarak gerçek bahis oranlarını çek
   const oddsMap = new Map<number, MatchOdds | null>();
@@ -77,15 +77,17 @@ export async function GET(req: NextRequest) {
         leagueId: fx.leagueId,
         referee: fx.referee,
         odds,
+        bookie,
       });
 
       const picks = rankTopPicks(analysis.families, analysis.outcomes, {
-        limit: 4,
+        limit: 8,
         minOdds,
-        maxOdds: 2.6,
+        maxOdds: 2.55,
         odds,
         mode,
         bookie,
+        group,
       });
 
       if (picks.length === 0) continue;
@@ -99,7 +101,7 @@ export async function GET(req: NextRequest) {
         away: fx.away,
         odds,
         bestPick: picks[0],
-        alternatives: picks.slice(1, 3),
+        alternatives: picks.slice(1, 5),
         topReaction: analysis.reactions[0]?.title,
       });
     } catch {
@@ -107,20 +109,49 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  // En yüksek güven + pozitif değer sırasına göre sırala
-  scanned.sort((a, b) => {
-    const sa =
-      a.bestPick.confidence +
-      (a.bestPick.bookOdds ? 2 : 0) +
-      (a.bestPick.valueEdge && a.bestPick.valueEdge > 0 ? Math.min(4, a.bestPick.valueEdge * 0.4) : 0);
-    const sb =
-      b.bestPick.confidence +
-      (b.bestPick.bookOdds ? 2 : 0) +
-      (b.bestPick.valueEdge && b.bestPick.valueEdge > 0 ? Math.min(4, b.bestPick.valueEdge * 0.4) : 0);
-    return sb - sa;
-  });
+  const pickScore = (p: EvaluatedPick) =>
+    p.confidence + (p.valueEdge && p.valueEdge > 0 ? Math.min(2.5, p.valueEdge * 0.25) : 0);
 
-  const coupon = scanned.slice(0, legs);
+  // En yüksek güven + adil değer sırasına göre sırala (tüm pazarlar eşit)
+  scanned.sort((a, b) => pickScore(b.bestPick) - pickScore(a.bestPick));
+
+  // Kuponda sadece Çifte Şans birikmesini engelle: tüm pazarlar modunda en fazla 1 Çifte Şans
+  const coupon: ScannedMatchPick[] = [];
+  let dcCount = 0;
+  const diversify = mode === "all" && group === "all";
+
+  for (const item of scanned) {
+    if (coupon.length >= legs) break;
+    const isDc = item.bestPick.key.startsWith("cs:");
+    if (diversify && isDc && dcCount >= 1) {
+      // Aynı maçta Çifte Şans dışı güçlü bir pazar (Gol/KG/Faul/Korner/Şut/Kart/Ofsayt/MS) varsa onu al
+      const nonDc = item.alternatives.find(
+        (alt) => !alt.key.startsWith("cs:") && alt.confidence >= item.bestPick.confidence - 5
+      );
+      if (nonDc) {
+        coupon.push({
+          ...item,
+          bestPick: nonDc,
+          alternatives: [item.bestPick, ...item.alternatives.filter((x) => x.key !== nonDc.key)],
+        });
+      }
+      continue;
+    }
+    if (isDc) dcCount++;
+    coupon.push(item);
+  }
+
+  // Eğer çeşitlilik sonrası eksik bacak kaldıysa kalan maçlardan tamamla
+  if (coupon.length < legs) {
+    const usedIds = new Set(coupon.map((x) => x.fixtureId));
+    for (const item of scanned) {
+      if (usedIds.has(item.fixtureId)) continue;
+      coupon.push(item);
+      usedIds.add(item.fixtureId);
+      if (coupon.length >= legs) break;
+    }
+  }
+
   const totalOdds = coupon.reduce(
     (acc, item) => acc * (item.bestPick.bookOdds ?? item.bestPick.fairOdds),
     1
@@ -134,6 +165,8 @@ export async function GET(req: NextRequest) {
     days,
     minOdds,
     mode,
+    group,
+    bookie,
     scannedCount: upcoming.length,
     matchedCount: scanned.length,
     coupon: {

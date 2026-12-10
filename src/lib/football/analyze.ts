@@ -777,8 +777,8 @@ export function analyzeMatch(homeId: number, awayId: number, opts: AnalyzeOption
     outcomes,
     topPicks: rankTopPicks(families, outcomes, {
       odds: opts.odds,
-      minOdds: 1.30,
-      bookie: opts.bookie ?? "iddaa",
+      minOdds: 1.40,
+      bookie: opts.bookie ?? "international",
     }),
     similar: { home: similarList(ds, H, A), away: similarList(ds, A, H) },
     profiles: { home: profileView(ds, H.id), away: profileView(ds, A.id) },

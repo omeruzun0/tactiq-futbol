@@ -50,9 +50,10 @@ export default function CouponScanner({
   onSelectMatch: (homeId: number, awayId: number, fixtureId: number) => void;
 }) {
   const [days, setDays] = useState<number>(2);
-  const [minOdds, setMinOdds] = useState<number>(1.35);
+  const [minOdds, setMinOdds] = useState<number>(1.45);
   const [legs, setLegs] = useState<number>(4);
-  const [mode, setMode] = useState<"all" | "real_odds" | "stats">("real_odds");
+  const [mode, setMode] = useState<"all" | "real_odds" | "stats">("all");
+  const [group, setGroup] = useState<string>("all");
   const [data, setData] = useState<CouponResponse | null>(null);
   const [onlyHighStake, setOnlyHighStake] = useState(false);
   const [loading, setLoading] = useState<boolean>(true);
@@ -67,6 +68,7 @@ export default function CouponScanner({
         minOdds: String(minOdds),
         legs: String(legs),
         mode,
+        group,
         bookie,
       });
       const r = await fetch(`/api/coupon?${qs}`);
@@ -78,7 +80,7 @@ export default function CouponScanner({
     } finally {
       setLoading(false);
     }
-  }, [days, minOdds, legs, mode, bookie]);
+  }, [days, minOdds, legs, mode, group, bookie]);
 
   useEffect(() => {
     scan();
@@ -136,9 +138,9 @@ export default function CouponScanner({
               onChange={(e) => setMinOdds(Number(e.target.value))}
               className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs font-semibold text-emerald-400"
             >
-              <option value={1.25}>1.25+ (Garanti)</option>
-              <option value={1.35}>1.35+ (Önerilen)</option>
-              <option value={1.5}>1.50+ (Orta Oran)</option>
+              <option value={1.35}>1.35+ (Düşük Risk)</option>
+              <option value={1.45}>1.45+ (1xBet/Melbet Önerilen)</option>
+              <option value={1.55}>1.55+ (Orta Oran)</option>
               <option value={1.7}>1.70+ (Yüksek Oran)</option>
             </select>
           </div>
@@ -172,6 +174,38 @@ export default function CouponScanner({
               <option value={5}>5 Maçlık Kupon</option>
             </select>
           </div>
+        </div>
+
+        {/* Hızlı Pazar Sekmeleri (Gol, KG, MS, Korner, Faul, Şut, Kart, Ofsayt) */}
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {(
+            [
+              { id: "all", label: "Tümü (Tüm Pazarlar)" },
+              { id: "Goller", label: "Goller & KG" },
+              { id: "Maç Sonucu", label: "MS / Çifte Şans" },
+              { id: "Korner", label: "Korner" },
+              { id: "Faul", label: "Faul" },
+              { id: "Şut", label: "Şut / İsabetli" },
+              { id: "Kart", label: "Kart" },
+              { id: "Ofsayt", label: "Ofsayt" },
+            ] as const
+          ).map((g) => (
+            <button
+              key={g.id}
+              type="button"
+              onClick={() => {
+                setGroup(g.id);
+                if (g.id !== "all") setMode("all");
+              }}
+              className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                group === g.id
+                  ? "bg-emerald-500 text-slate-950"
+                  : "border border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-700"
+              }`}
+            >
+              {g.label}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -260,6 +294,9 @@ export default function CouponScanner({
                       </div>
 
                       <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-slate-300">
+                          {p.group}
+                        </span>
                         <span className="rounded-lg bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-xs font-extrabold text-emerald-300">
                           {p.label}
                         </span>
@@ -277,6 +314,19 @@ export default function CouponScanner({
                           </span>
                         )}
                       </div>
+                      {item.alternatives.length > 0 && (
+                        <div className="mt-1.5 flex flex-wrap gap-1.5 text-[10px] text-slate-400">
+                          <span className="text-slate-500">Diğer güçlüler:</span>
+                          {item.alternatives.slice(0, 2).map((alt) => (
+                            <span
+                              key={alt.key}
+                              className="rounded border border-slate-800 bg-slate-900/70 px-1.5 py-0.5 text-slate-300"
+                            >
+                              {alt.label} @{(alt.bookOdds ?? alt.fairOdds).toFixed(2)} ({alt.confidence})
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex items-center justify-between gap-3 sm:justify-end">
