@@ -218,13 +218,19 @@ export function analyzeNbaGame(
   const propsData = opts.propsData ?? null;
 
   const autoOutIds = new Set<number>();
+  const autoOutNames = new Set<string>();
   const injuryByPlayerId = new Map<number, string>();
   const injuryByName = new Map<string, string>();
   for (const list of [injuries.home, injuries.away]) {
     for (const inj of list) {
+      const norm = normNbaName(inj.name);
       if (inj.playerId) injuryByPlayerId.set(inj.playerId, inj.status);
-      injuryByName.set(normNbaName(inj.name), inj.status);
-      if (inj.status.toLowerCase().includes("out") && inj.playerId) autoOutIds.add(inj.playerId);
+      injuryByName.set(norm, inj.status);
+      const low = inj.status.toLowerCase();
+      if (low.includes("out") || low.includes("doubtful")) {
+        if (inj.playerId) autoOutIds.add(inj.playerId);
+        autoOutNames.add(norm);
+      }
     }
   }
 
@@ -248,9 +254,13 @@ export function analyzeNbaGame(
     b2b: boolean
   ) => {
     const roster = collectTeamPlayers(team, gm.ts, minMinutesThreshold);
+    const isPlayerMissing = (p: RawPlayerSeason) =>
+      opts.missingPlayerIds !== undefined
+        ? missingSet.has(p.id)
+        : missingSet.has(p.id) || autoOutNames.has(normNbaName(p.name));
 
-    const missingRoster = roster.filter((p) => missingSet.has(p.id));
-    const activeRoster = roster.filter((p) => !missingSet.has(p.id));
+    const missingRoster = roster.filter(isPlayerMissing);
+    const activeRoster = roster.filter((p) => !isPlayerMissing(p));
     const missingPts = missingRoster.reduce((s, p) => s + p.avgPts, 0);
     const missingReb = missingRoster.reduce((s, p) => s + p.avgReb, 0);
     const missingAst = missingRoster.reduce((s, p) => s + p.avgAst, 0);
@@ -264,7 +274,8 @@ export function analyzeNbaGame(
     const paceFactor = Math.max(0.91, Math.min(1.1, expectedMatchPace / Math.max(paceFloor, team.pace)));
 
     for (const p of roster) {
-      const isMissing = missingSet.has(p.id);
+      const isMissing = isPlayerMissing(p);
+      if (isMissing) missingSet.add(p.id);
       const injStatus = injuryByPlayerId.get(p.id) ?? injuryByName.get(normNbaName(p.name));
 
       const recent5 = p.logs.slice(-5);
@@ -576,7 +587,7 @@ export function analyzeNbaGame(
 
   const topPicks: NbaGameAnalysis["topPicks"] = [];
   for (const pl of allPlayers) {
-    if (pl.missing) continue;
+    if (pl.missing || pl.injuryStatus) continue;
     for (const stat of ALL_NBA_STATS) {
       const pr = pl.props[stat];
       if (pr.isRealLine) {
