@@ -291,7 +291,8 @@ export function analyzeMatch(homeId: number, awayId: number, opts: AnalyzeOption
     A,
     homePlayers,
     awayPlayers,
-    referee && referee.matches >= 2 ? referee : undefined
+    referee && referee.matches >= 2 ? referee : undefined,
+    fx?.ts ?? now
   );
 
   const families: CountFamily[] = [];
@@ -370,8 +371,8 @@ export function analyzeMatch(homeId: number, awayId: number, opts: AnalyzeOption
   // --- İlk yarı ---
   const htH = estimateTeamMetric(ds, H, A, "htGoals", true, compId, now);
   const htA = estimateTeamMetric(ds, A, H, "htGoals", false, compId, now);
-  const lhH = Math.min(lh * 0.72, (htH?.lambda ?? lh * 0.44) * (react.home.goals ?? 1));
-  const laH = Math.min(la * 0.72, (htA?.lambda ?? la * 0.44) * (react.away.goals ?? 1));
+  const lhH = Math.min(lh * 0.72, (htH?.lambda ?? lh * 0.44) * (react.home.goals ?? 1) * (react.home.htGoals ?? 1));
+  const laH = Math.min(la * 0.72, (htA?.lambda ?? la * 0.44) * (react.away.goals ?? 1) * (react.away.htGoals ?? 1));
   expected.htGoals = { home: round2(lhH), away: round2(laH) };
   const htM = scoreMatrix(lhH, laH, 6, -0.03);
   let htHome = 0;

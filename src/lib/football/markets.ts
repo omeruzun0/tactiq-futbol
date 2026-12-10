@@ -291,6 +291,14 @@ function applyReactionAlignment(
     metric = "goals";
     side = "total";
     dir = "under";
+  } else if (pick.key === "iykg:var") {
+    metric = "htGoals";
+    side = "total";
+    dir = "over";
+  } else if (pick.key === "iykg:yok") {
+    metric = "htGoals";
+    side = "total";
+    dir = "under";
   } else {
     const parts = pick.key.split(":");
     if (parts.length === 4) {
@@ -307,9 +315,9 @@ function applyReactionAlignment(
   for (const rx of reactions) {
     const metricMatches =
       rx.metric === metric ||
-      (rx.metric === "shots" && metric === "sot") ||
+      (rx.metric === "shots" && (metric === "sot" || (metric === "corners" && rx.id === "venue-shift-home"))) ||
       (rx.metric === "fouls" && metric === "yellow") ||
-      (rx.metric === "corners" && metric === "shots" && rx.id.startsWith("corner-siege")) ||
+      (rx.metric === "corners" && metric === "shots" && (rx.id.startsWith("corner-siege") || rx.id.startsWith("fatigue-press"))) ||
       (rx.metric === "goals" && metric === "htGoals");
     if (!metricMatches) continue;
 

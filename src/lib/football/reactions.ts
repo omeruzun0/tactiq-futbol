@@ -1,5 +1,6 @@
 import { Dataset, TeamInfo } from "./dataset";
-import { Metric, PlayerImpactProfile, TacticalReaction } from "./types";
+import { isEuropeLeague } from "./leagues";
+import { FeatureKey, Metric, PlayerImpactProfile, TacticalReaction } from "./types";
 
 export interface ReactionMultipliers {
   home: Partial<Record<Metric, number>>;
@@ -11,8 +12,149 @@ function mult(obj: Partial<Record<Metric, number>>, m: Metric, factor: number) {
   obj[m] = (obj[m] ?? 1) * factor;
 }
 
+function normClub(name: string): string {
+  return name
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+const DERBY_PAIRS: Array<[string, string]> = [
+  // Türkiye Süper Lig
+  ["galatasaray", "fenerbahce"],
+  ["galatasaray", "besiktas"],
+  ["fenerbahce", "besiktas"],
+  ["trabzonspor", "fenerbahce"],
+  ["trabzonspor", "galatasaray"],
+  ["trabzonspor", "besiktas"],
+  ["goztepe", "altay"],
+  // İngiltere
+  ["arsenal", "tottenham"],
+  ["arsenal", "chelsea"],
+  ["chelsea", "tottenham"],
+  ["liverpool", "everton"],
+  ["liverpool", "manchester united"],
+  ["manchester city", "manchester united"],
+  ["newcastle", "sunderland"],
+  ["crystal palace", "brighton"],
+  ["west ham", "tottenham"],
+  ["aston villa", "birmingham"],
+  ["leeds", "manchester united"],
+  // İspanya
+  ["real madrid", "barcelona"],
+  ["real madrid", "atletico madrid"],
+  ["barcelona", "espanyol"],
+  ["sevilla", "real betis"],
+  ["athletic", "real sociedad"],
+  ["valencia", "villarreal"],
+  ["valencia", "levante"],
+  // İtalya
+  ["inter", "ac milan"],
+  ["internazionale", "ac milan"],
+  ["roma", "lazio"],
+  ["juventus", "torino"],
+  ["juventus", "inter"],
+  ["juventus", "napoli"],
+  ["juventus", "fiorentina"],
+  ["genoa", "sampdoria"],
+  // Almanya
+  ["borussia dortmund", "schalke"],
+  ["borussia dortmund", "bayern munich"],
+  ["hamburg", "st pauli"],
+  ["eintracht frankfurt", "mainz"],
+  ["cologne", "monchengladbach"],
+  ["koln", "monchengladbach"],
+  ["union berlin", "hertha"],
+  // Fransa
+  ["paris saint germain", "marseille"],
+  ["lyon", "saint etienne"],
+  ["lens", "lille"],
+  ["nice", "monaco"],
+  ["nantes", "rennes"],
+  // Portekiz & Hollanda
+  ["benfica", "porto"],
+  ["benfica", "sporting"],
+  ["porto", "sporting"],
+  ["braga", "guimaraes"],
+  ["ajax", "feyenoord"],
+  ["ajax", "psv"],
+  ["feyenoord", "psv"],
+];
+
+function isDerbyMatch(homeName: string, awayName: string): boolean {
+  const h = normClub(homeName);
+  const a = normClub(awayName);
+  return DERBY_PAIRS.some(
+    ([x, y]) => (h.includes(x) && a.includes(y)) || (h.includes(y) && a.includes(x))
+  );
+}
+
+/**
+ * Takımın genel yüzdelik profilini (pct) o maçtaki Ev veya Deplasman performansına göre kaydırır.
+ * En az 4 statlı iç/dış saha maçı varsa Ev/Deplasman kimlik farkını doğal şekilde yansıtır.
+ */
+function effectiveVenuePct(
+  ds: Dataset,
+  team: TeamInfo,
+  isHome: boolean
+): { pct: Partial<Record<FeatureKey, number>>; strongHomeShift: boolean; strongAwayDrop: boolean } {
+  const base = { ...(ds.profiles.get(team.id)?.pct ?? {}) };
+  const allStat = team.matches.filter((m) => m.sf && m.sa);
+  const venueStat = allStat.filter((m) => m.isHome === isHome);
+  const otherStat = allStat.filter((m) => m.isHome !== isHome);
+  if (venueStat.length < 4 || allStat.length < 7) {
+    return { pct: base, strongHomeShift: false, strongAwayDrop: false };
+  }
+
+  const avgOf = (list: typeof allStat, fn: (m: (typeof allStat)[number]) => number | undefined) => {
+    const vals = list.map(fn).filter((v): v is number => v !== undefined && Number.isFinite(v));
+    return vals.length >= 3 ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+  };
+
+  const keys: Array<{ k: FeatureKey; fn: (m: (typeof allStat)[number]) => number | undefined }> = [
+    { k: "possession", fn: (m) => m.sf?.possession },
+    { k: "shotsFor", fn: (m) => m.sf?.shots },
+    { k: "shotsAgainst", fn: (m) => m.sa?.shots },
+    { k: "cornersFor", fn: (m) => m.sf?.corners },
+    { k: "foulsCommitted", fn: (m) => m.sf?.fouls },
+    { k: "foulsDrawn", fn: (m) => m.sa?.fouls },
+    { k: "offsidesCommitted", fn: (m) => m.sf?.offsides },
+    { k: "offsidesForced", fn: (m) => m.sa?.offsides },
+  ];
+
+  for (const { k, fn } of keys) {
+    const allV = avgOf(allStat, fn);
+    const venV = avgOf(venueStat, fn);
+    if (allV && venV && allV > 0.2) {
+      const rel = (venV - allV) / allV;
+      const shift = Math.max(-16, Math.min(16, Math.round(rel * 42)));
+      base[k] = Math.max(5, Math.min(95, (base[k] ?? 50) + shift));
+    }
+  }
+
+  let strongHomeShift = false;
+  let strongAwayDrop = false;
+  if (otherStat.length >= 4) {
+    const vShots = avgOf(venueStat, (m) => m.sf?.shots);
+    const oShots = avgOf(otherStat, (m) => m.sf?.shots);
+    const vCor = avgOf(venueStat, (m) => m.sf?.corners);
+    const oCor = avgOf(otherStat, (m) => m.sf?.corners);
+    if (isHome && vShots && oShots && vShots / oShots >= 1.24 && (!vCor || !oCor || vCor / oCor >= 1.15)) {
+      strongHomeShift = true;
+    }
+    if (!isHome && vShots && oShots && vShots / oShots <= 0.78) {
+      strongAwayDrop = true;
+    }
+  }
+
+  return { pct: base, strongHomeShift, strongAwayDrop };
+}
+
 /**
  * İki takımın oyun tarzlarının çarpışmasından doğan taktiksel reaksiyonları
+ * (Ev/Dep stil kayması, Fikstür Yorgunluğu, Derbi, İY Tempo, Ofsayt, Pres, Korner, Açık/Kilitli Oyun, Hakem)
  * ve eksik/yedek kilit oyuncuların pazarlara etkisini hesaplar.
  */
 export function computeReactionsAndPlayerImpact(
@@ -21,15 +163,43 @@ export function computeReactionsAndPlayerImpact(
   A: TeamInfo,
   homePlayers: PlayerImpactProfile[],
   awayPlayers: PlayerImpactProfile[],
-  refCtx?: { name: string; foulsFactor: number; yellowFactor: number }
+  refCtx?: { name: string; foulsFactor: number; yellowFactor: number },
+  matchTs?: number
 ): ReactionMultipliers {
-  const hp = ds.profiles.get(H.id)?.pct ?? {};
-  const ap = ds.profiles.get(A.id)?.pct ?? {};
+  // 0) EV / DEPLASMAN STİL KAYMASI (Ev sahibi ev kimliğiyle, deplasman dış saha kimliğiyle değerlendirilir)
+  const hVen = effectiveVenuePct(ds, H, true);
+  const aVen = effectiveVenuePct(ds, A, false);
+  const hp = hVen.pct;
+  const ap = aVen.pct;
   const home: Partial<Record<Metric, number>> = {};
   const away: Partial<Record<Metric, number>> = {};
   const reactions: TacticalReaction[] = [];
 
-  // 1) OFSAYT TUZAĞI ÇARPIŞMASI (Kullanıcının özellikle vurguladığı senaryo)
+  if (hVen.strongHomeShift) {
+    mult(home, "shots", 1.05);
+    mult(home, "corners", 1.05);
+    reactions.push({
+      id: "venue-shift-home",
+      title: `${H.name} İç Saha Baskı Kayması`,
+      target: "home",
+      metric: "shots",
+      multiplier: 1.05,
+      explanation: `${H.name} evinde deplasmana göre belirgin şekilde daha baskılı ve yüksek şut/korner hacmiyle oynuyor (iç saha stil kayması).`,
+    });
+  }
+  if (aVen.strongAwayDrop) {
+    mult(away, "shots", 0.94);
+    reactions.push({
+      id: "venue-shift-away",
+      title: `${A.name} Deplasman Savunma Kayması`,
+      target: "away",
+      metric: "shots",
+      multiplier: 0.94,
+      explanation: `${A.name} deplasmanda evindeki oyuna kıyasla belirgin şekilde geride bekleyip daha az şut üretiyor.`,
+    });
+  }
+
+  // 1) OFSAYT TUZAĞI ÇARPIŞMASI
   const checkOffsideTrap = (
     attacker: TeamInfo,
     defender: TeamInfo,
@@ -41,7 +211,6 @@ export function computeReactionsAndPlayerImpact(
     const direct = attPct.directness ?? 50;
     const attOff = attPct.offsidesCommitted ?? 50;
     if (trap >= 72) {
-      // Rakip ofsayt tuzağında elit: dikine/hızlı oynayan takıma karşı çarpan daha yüksek
       const bonus = direct >= 60 || attOff >= 60 ? 1.14 : 1.08;
       mult(side === "home" ? home : away, "offsides", bonus);
       reactions.push({
@@ -52,7 +221,7 @@ export function computeReactionsAndPlayerImpact(
         multiplier: bonus,
         explanation:
           attOff < 45
-            ? `${attacker.name} normalde az ofsayta düşen bir takım (%${attOff} dilim) olsa da, ${defender.name} ofsayt tuzağında liglerin en üst diliminde (%${trap}). Yüksek savunma hattı ${attacker.name}'in ofsayt sayısını normal ortalamasının üstüne çeker.`
+            ? `${attacker.name} normalde az ofsayta düşen bir takım (%${attOff} dilim) olsa da, ${defender.name} ofsayt tuzağında üst dilimde (%${trap}). Yüksek savunma hattı ${attacker.name}'in ofsayt sayısını normal ortalamasının üstüne çeker.`
             : `${defender.name} yüksek savunma hattıyla rakiplerini sık ofsayta düşürüyor (%${trap} dilim). ${attacker.name}'in dikine hücumları (%${direct}) bu tuzağa sık yakalanma riski taşıyor.`,
       });
     }
@@ -138,7 +307,7 @@ export function computeReactionsAndPlayerImpact(
       target: "both",
       metric: "goals",
       multiplier: 1.06,
-      explanation: `İki takım da yüksek şut/geçiş temposuyla oynuyor (${H.name} şut %${hShF}, ${A.name} şut %${aShF}). Karşılıklı pozisyon, Toplam Gol Üst ve KG Var ihtimali yükselir.`,
+      explanation: `İki takım da bu sahadaki kimlikleriyle yüksek şut/geçiş temposuyla oynuyor (${H.name} şut %${hShF}, ${A.name} şut %${aShF}). Karşılıklı pozisyon, Toplam Gol Üst ve KG Var ihtimali yükselir.`,
     });
     reactions.push({
       id: "open-game-shots",
@@ -166,7 +335,124 @@ export function computeReactionsAndPlayerImpact(
     });
   }
 
-  // 6) SERT HAKEM × SERT TAKIM ÇARPIŞMASI (Kart & Faul)
+  // 6) AVRUPA KUPASI / 72 SAAT FİKSTÜR YORGUNLUĞU (NBA B2B'nin Futbol Karşılığı)
+  if (matchTs) {
+    const lastBefore = (t: TeamInfo) => {
+      for (let i = t.matches.length - 1; i >= 0; i--) {
+        if (t.matches[i].ts < matchTs - 6 * 3600000) return t.matches[i];
+      }
+      return null;
+    };
+    const hLast = lastBefore(H);
+    const aLast = lastBefore(A);
+    const hRest = hLast ? (matchTs - hLast.ts) / 86400000 : 99;
+    const aRest = aLast ? (matchTs - aLast.ts) / 86400000 : 99;
+
+    const checkFatigue = (
+      tired: TeamInfo,
+      fresh: TeamInfo,
+      tiredRest: number,
+      freshRest: number,
+      lastMatch: ReturnType<typeof lastBefore>,
+      tiredSide: "home" | "away"
+    ) => {
+      const wasEuro = lastMatch ? isEuropeLeague(lastMatch.leagueId) : false;
+      if (tiredRest <= 3.6 && (freshRest >= 5.2 || (wasEuro && freshRest - tiredRest >= 1.5))) {
+        const tiredBucket = tiredSide === "home" ? home : away;
+        const freshBucket = tiredSide === "home" ? away : home;
+        const freshSide = tiredSide === "home" ? "away" : "home";
+        mult(tiredBucket, "fouls", 1.07);
+        mult(tiredBucket, "yellow", 1.08);
+        mult(freshBucket, "shots", 1.06);
+        mult(freshBucket, "corners", 1.07);
+        const tag = wasEuro ? "Avrupa Kupası dönüşü" : "sıkışık fikstür";
+        reactions.push({
+          id: `fatigue-foul-${tiredSide}`,
+          title: `${tired.name} Fikstür Yorgunluğu (${tiredRest.toFixed(1)} gün)`,
+          target: tiredSide,
+          metric: "fouls",
+          multiplier: 1.07,
+          explanation: `${tired.name} ${tag} sadece ${tiredRest.toFixed(1)} gün dinlenmeyle çıkıyor (${fresh.name} ${Math.min(14, freshRest).toFixed(1)} gün dinlendi). Yorgun bacaklar faul/kart sayısını artırırken ${fresh.name}'in şut ve korner baskısını yükseltir.`,
+        });
+        reactions.push({
+          id: `fatigue-press-${freshSide}`,
+          title: `${fresh.name} Dinlenmiş Kadro Baskısı`,
+          target: freshSide,
+          metric: "corners",
+          multiplier: 1.07,
+          explanation: `${tired.name}'in ${tiredRest.toFixed(1)} günlük kısa dinlenme süresine karşı ${fresh.name} daha taze kadroyla şut ve korner üstünlüğü kurmaya yatkın.`,
+        });
+      }
+    };
+    checkFatigue(H, A, hRest, aRest, hLast, "home");
+    checkFatigue(A, H, aRest, hRest, aLast, "away");
+  }
+
+  // 7) DERBİ & YÜKSEK GERİLİM ÇARPANI (Faul & Sarı Kart)
+  if (isDerbyMatch(H.name, A.name)) {
+    mult(home, "fouls", 1.09);
+    mult(away, "fouls", 1.09);
+    mult(home, "yellow", 1.13);
+    mult(away, "yellow", 1.13);
+    reactions.push({
+      id: "derby-tension",
+      title: "Derbi & Yüksek Gerilim Çarpışması",
+      target: "both",
+      metric: "yellow",
+      multiplier: 1.13,
+      explanation: `${H.name} - ${A.name} derbi/yüksek gerilimli rekabet maçı. Normal lig ortalamalarının üstünde ikili mücadele, faul ve sarı kart çıkma eğilimi çok yüksektir.`,
+    });
+    reactions.push({
+      id: "derby-fouls",
+      title: "Derbi Sertlik & Faul Etkisi",
+      target: "both",
+      metric: "fouls",
+      multiplier: 1.09,
+      explanation: `Derbi atmosferi ve yüksek tansiyon maçtaki toplam faul sayısını yukarı çeker.`,
+    });
+  }
+
+  // 8) İLK YARI TEMPO ÇARPIŞMASI (Hızlı Başlayan vs Geç Açılan Takımlar)
+  const htStats = (t: TeamInfo, isHome: boolean) => {
+    const allHt = t.matches.filter((m) => m.htf !== null && m.hta !== null);
+    const venHt = allHt.filter((m) => m.isHome === isHome);
+    const list = venHt.length >= 4 ? venHt : allHt;
+    if (list.length < 5) return null;
+    const totals = list.map((m) => (m.htf ?? 0) + (m.hta ?? 0));
+    const avg = totals.reduce((a, b) => a + b, 0) / totals.length;
+    const over05 = totals.filter((v) => v >= 1).length / totals.length;
+    return { n: list.length, avg, over05 };
+  };
+  const hHt = htStats(H, true);
+  const aHt = htStats(A, false);
+  if (hHt && aHt) {
+    const combAvg = (hHt.avg + aHt.avg) / 2;
+    if (hHt.over05 >= 0.72 && aHt.over05 >= 0.72 && combAvg >= 1.45) {
+      mult(home, "htGoals", 1.08);
+      mult(away, "htGoals", 1.08);
+      reactions.push({
+        id: "ht-fast-start",
+        title: "Hızlı Başlayan İlk Yarı Çarpışması",
+        target: "both",
+        metric: "htGoals",
+        multiplier: 1.08,
+        explanation: `İki takım da ilk 45 dakikada çok hareketli (${H.name} İY gol %${Math.round(hHt.over05 * 100)}, ${A.name} %${Math.round(aHt.over05 * 100)}, ort. ${combAvg.toFixed(2)} İY gol). İlk Yarı Gol Üst senaryosu güçlü.`,
+      });
+    } else if (hHt.over05 <= 0.5 && aHt.over05 <= 0.5 && combAvg <= 0.95) {
+      mult(home, "htGoals", 0.9);
+      mult(away, "htGoals", 0.9);
+      reactions.push({
+        id: "ht-slow-start",
+        title: "Kilitli İlk Yarı (Geç Açılan Maç)",
+        target: "both",
+        metric: "htGoals",
+        multiplier: 0.9,
+        explanation: `Her iki takımın da ilk yarıları genelde golsüz/kontrollü geçiyor (${H.name} İY gol %${Math.round(hHt.over05 * 100)}, ${A.name} %${Math.round(aHt.over05 * 100)}). İlk Yarı Alt profili belirgin.`,
+      });
+    }
+  }
+
+  // 9) SERT HAKEM × SERT TAKIM ÇARPIŞMASI (Kart & Faul)
   const hRough = Math.max(hp.foulsCommitted ?? 50, hp.press ?? 50);
   const aRough = Math.max(ap.foulsCommitted ?? 50, ap.press ?? 50);
   if (refCtx && (refCtx.yellowFactor >= 1.12 || refCtx.foulsFactor >= 1.10) && (hRough >= 62 || aRough >= 62)) {
@@ -183,7 +469,7 @@ export function computeReactionsAndPlayerImpact(
     });
   }
 
-  // 7) OYUNCU BAZLI EKSİK ETKİSİ (Kullanıcının "Eksik / Yedek" işaretlediği oyuncular)
+  // 10) OYUNCU BAZLI EKSİK ETKİSİ (Kullanıcının "Eksik / Yedek" işaretlediği oyuncular)
   const applyMissingPlayers = (
     team: TeamInfo,
     opp: TeamInfo,
