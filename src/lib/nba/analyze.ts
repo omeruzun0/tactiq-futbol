@@ -599,15 +599,15 @@ export function analyzeNbaGame(
     for (const stat of ALL_NBA_STATS) {
       const pr = pl.props[stat];
       if (pr.isRealLine) {
-        // Canlı bahis sitesi (DraftKings/FanDuel) baremi varsa oynanabilir 1.45 - 2.45 oran bandı
+        // Canlı bahis sitesi (DraftKings/FanDuel) baremi varsa oynanabilir 1.45 - 2.45 oran bandı (yüksek değerli olasılıkta üst tavan yok!)
         if (pr.bestOdds && (pr.bestOdds < 1.45 || pr.bestOdds > 2.45)) continue;
-        if (!pr.bestOdds && (pr.bestProb < 55 || pr.bestProb > 71)) continue;
+        if (!pr.bestOdds && (pr.bestProb < 55 || pr.bestProb > 88)) continue;
       } else {
-        // Tahmini barem: sadece Stake/Melbet'in gerçekten market açtığı ana oyuncular ve baremler + 1.41+ adil oran
+        // Tahmini barem zaten gerçek piyasa merkezine (.5) oturduğu için yüksek olasılık = yüksek değer (form/eşleşme avantajı)
         if (!isMainMarketPlayer) continue;
         if (stat === "tpm" && pr.seasonAvg < minTpmAvg) continue;
         if (pr.line < minEstLines[stat]) continue;
-        if (pr.bestProb < 55 || pr.bestProb > 71) continue;
+        if (pr.bestProb < 56 || pr.bestProb > 88) continue;
       }
       topPicks.push({
         playerId: pl.id,

@@ -148,6 +148,16 @@ function PlayerDetailCard({ player }: { player: NbaPlayerAnalysis }) {
   const implied = hasSiteOdds ? 100 / siteOdds : null;
   const edge = implied !== null ? Math.round((probPct - implied) * 10) / 10 : null;
 
+  // Kullanıcının girdiği barem ve orana göre anlık Güven Puanı (analyze.ts ile birebir aynı formül)
+  const pDec = probPct / 100;
+  const l5Rate = l5Logs.length ? l5Hit / l5Logs.length : pDec;
+  const l10Rate = player.recentLogs.length ? l10Hit / player.recentLogs.length : pDec;
+  const simRate = player.similarLogs.length ? simHit / player.similarLogs.length : pDec;
+  let customConfRaw = 100 * (0.5 * pDec + 0.18 * l5Rate + 0.15 * l10Rate + 0.17 * simRate);
+  if (edge !== null && edge > 0) customConfRaw += Math.min(5, edge * 0.4);
+  if (hasSiteOdds) customConfRaw += 2;
+  const customConf = player.missing ? 0 : Math.min(95, Math.max(20, Math.round(customConfRaw)));
+
   return (
     <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-950/70 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -247,7 +257,8 @@ function PlayerDetailCard({ player }: { player: NbaPlayerAnalysis }) {
             Barem & Oran Kontrol {prop.isRealLine ? `(${prop.bookmaker} canlı baremi)` : "(Stake / Melbet baremini ayarla)"}
           </span>
           <span className="text-slate-300">
-            Olasılık: <strong className="text-emerald-400">%{probPct.toFixed(1)}</strong> • Adil Oran:{" "}
+            Güven: <strong className={customConf >= 75 ? "text-emerald-400" : customConf >= 70 ? "text-cyan-300" : "text-amber-300"}>{customConf}/100</strong> • Olasılık:{" "}
+            <strong className="text-emerald-400">%{probPct.toFixed(1)}</strong> • Adil Oran:{" "}
             <strong className="text-white">{(100 / Math.max(1, probPct)).toFixed(2)}</strong>
           </span>
         </div>
