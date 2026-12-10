@@ -313,11 +313,20 @@ function applyReactionAlignment(
   let opposingPenalty = 0;
 
   for (const rx of reactions) {
+    const noSotSpill =
+      rx.id.startsWith("lowblock-") || rx.id.startsWith("longshot-volume-");
+    const exactMetric = rx.metric === metric;
     const metricMatches =
-      rx.metric === metric ||
-      (rx.metric === "shots" && (metric === "sot" || (metric === "corners" && rx.id === "venue-shift-home"))) ||
+      exactMetric ||
+      (rx.metric === "shots" &&
+        ((metric === "sot" && !noSotSpill) || (metric === "corners" && rx.id === "venue-shift-home"))) ||
       (rx.metric === "fouls" && metric === "yellow") ||
-      (rx.metric === "corners" && metric === "shots" && (rx.id.startsWith("corner-siege") || rx.id.startsWith("fatigue-press"))) ||
+      (rx.metric === "yellow" && metric === "fouls" && rx.id.startsWith("pass-press-")) ||
+      (rx.metric === "corners" &&
+        metric === "shots" &&
+        (rx.id.startsWith("corner-siege") ||
+          rx.id.startsWith("fatigue-press") ||
+          rx.id.startsWith("stubborn-ht-siege"))) ||
       (rx.metric === "goals" && metric === "htGoals");
     if (!metricMatches) continue;
 
@@ -333,11 +342,12 @@ function applyReactionAlignment(
 
     if (isAligned) {
       const exactSide = rx.target === side || rx.target === "both";
-      const bonus = strength >= 0.08 ? (exactSide ? 5 : 3) : exactSide ? 4 : 2;
+      const baseBonus = strength >= 0.08 ? (exactSide ? 5 : 3) : exactSide ? 4 : 2;
+      const bonus = exactMetric ? baseBonus : Math.max(2, baseBonus - 1);
       if (!bestAligned || bonus > bestAligned.bonus) {
         bestAligned = { rx, bonus };
       }
-    } else if (rx.target === side || rx.target === "both") {
+    } else if ((rx.target === side || rx.target === "both") && exactMetric) {
       opposingPenalty = Math.max(opposingPenalty, strength >= 0.08 ? 4 : 2);
     }
   }

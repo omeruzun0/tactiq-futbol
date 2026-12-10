@@ -520,7 +520,235 @@ export function computeReactionsAndPlayerImpact(
     });
   }
 
-  // 10) OYUNCU BAZLI EKSİK ETKİSİ (Kullanıcının "Eksik / Yedek" işaretlediği oyuncular)
+  // 10) KAPALI SAVUNMAYI AÇAMAMA → UZAKTAN & BLOKLANAN ŞUT PARADOKSU (Normal Şut ↑, Korner ↑, İsabetli Şut ↓)
+  const hasRx = (prefix: string) => reactions.some((r) => r.id.startsWith(prefix));
+  const checkLowBlockLongShots = (
+    attacker: TeamInfo,
+    defender: TeamInfo,
+    attPct: typeof hp,
+    defPct: typeof hp,
+    side: "home" | "away"
+  ) => {
+    const attPoss = attPct.possession ?? 50;
+    const attStr = attPct.strength ?? 50;
+    const defPoss = defPct.possession ?? 50;
+    const defShA = defPct.shotsAgainst ?? 50;
+    if (attPoss >= 63 && attStr >= 56 && defPoss <= 43 && defShA <= 55) {
+      const bucket = side === "home" ? home : away;
+      mult(bucket, "shots", 1.08);
+      if (!hasRx(`corner-siege-${side}`)) mult(bucket, "corners", 1.07);
+      mult(bucket, "sot", 0.92);
+      reactions.push({
+        id: `lowblock-shots-${side}`,
+        title: `${attacker.name} Uzaktan & Bloklu Şut Ablukası`,
+        target: side,
+        metric: "shots",
+        multiplier: 1.08,
+        explanation: `${defender.name} düşük blokta kapanıp topu bırakıyor (%${defPoss}). ${attacker.name} (%${attPoss} topla oynama) kapalı savunmayı açamadıkça uzaktan ve defansa çarpan bloklu şutlar (hepsi Normal Şut sayılır) ile kornerleri artırır.`,
+      });
+      reactions.push({
+        id: `lowblock-sot-${side}`,
+        title: `${defender.name} Düşük Blok — İsabetli Şut Kilidi`,
+        target: side,
+        metric: "sot",
+        multiplier: 0.92,
+        explanation: `${defender.name} ceza sahası içinde yoğun blok yaptığı için ${attacker.name}'in şutları yüksek hacimli olsa da kaleyi bulma oranı (İsabetli Şut) baskılanır.`,
+      });
+    }
+  };
+  checkLowBlockLongShots(H, A, hp, ap, "home");
+  checkLowBlockLongShots(A, H, ap, hp, "away");
+
+  // 11) YÜKSEK HAT × KONTRA ATAK OFSAYTI & TAKTİKSEL SARI KART
+  const checkCounterOffsideAndCards = (
+    dom: TeamInfo,
+    cnt: TeamInfo,
+    domPct: typeof hp,
+    cntPct: typeof hp,
+    domSide: "home" | "away",
+    cntSide: "home" | "away"
+  ) => {
+    const domPoss = domPct.possession ?? 50;
+    const domPress = domPct.press ?? 50;
+    const cntPoss = cntPct.possession ?? 50;
+    const cntDir = cntPct.directness ?? 50;
+    const cntOff = cntPct.offsidesCommitted ?? 50;
+    if (domPoss >= 63 && domPress >= 56 && cntPoss <= 45 && (cntDir >= 58 || cntOff >= 55)) {
+      const domBucket = domSide === "home" ? home : away;
+      const cntBucket = cntSide === "home" ? home : away;
+      if (!hasRx(`offside-trap-${cntSide}`) && domPoss >= 68 && domPress >= 65 && cntPoss <= 42 && cntDir >= 65 && cntOff >= 60) {
+        mult(cntBucket, "offsides", 1.07);
+        reactions.push({
+          id: `counter-offside-${cntSide}`,
+          title: `${cnt.name} Kontra Atak Ofsayt Riski`,
+          target: cntSide,
+          metric: "offsides",
+          multiplier: 1.07,
+          explanation: `${dom.name} topa %${domPoss} hakim olup çok önde konumlanıyor. ${cnt.name}'in savunma arkasına attığı dikine kontra topları (%${cntDir} dikine, %${cntOff} ofsayt) ofsayt riskini belirgin artırır.`,
+        });
+      }
+      mult(domBucket, "yellow", 1.09);
+      reactions.push({
+        id: `counter-card-${domSide}`,
+        title: `${dom.name} Kontra Kesme (Taktiksel Kart)`,
+        target: domSide,
+        metric: "yellow",
+        multiplier: 1.09,
+        explanation: `${dom.name} önde yakalandığında ${cnt.name}'in hızlı geçişlerini orta sahada taktiksel faullerle kesmek zorunda kalır — Sarı Kart Üst potansiyeli yükselir.`,
+      });
+    }
+  };
+  checkCounterOffsideAndCards(H, A, hp, ap, "home", "away");
+  checkCounterOffsideAndCards(A, H, ap, hp, "away", "home");
+
+  // 12) ŞUT KALİTESİ / İSABET ORANI (sot / shots) — Uzaktan Şutçu vs Klinik Bitirici
+  const calcSotRatio = (t: TeamInfo) => {
+    let sh = 0;
+    let st = 0;
+    let n = 0;
+    for (const m of t.matches) {
+      if (m.sf?.shots && m.sf?.sot !== undefined && m.sf.shots > 0) {
+        sh += m.sf.shots;
+        st += m.sf.sot;
+        n++;
+      }
+    }
+    return n >= 6 && sh >= 30 ? st / sh : null;
+  };
+  const checkShotQuality = (
+    att: TeamInfo,
+    defPct: typeof hp,
+    attPct: typeof hp,
+    side: "home" | "away"
+  ) => {
+    const ratio = calcSotRatio(att);
+    if (ratio === null) return;
+    const bucket = side === "home" ? home : away;
+    if (ratio <= 0.305 && (attPct.shotsFor ?? 50) >= 58) {
+      mult(bucket, "shots", 1.05);
+      mult(bucket, "sot", 0.94);
+      reactions.push({
+        id: `longshot-volume-${side}`,
+        title: `${att.name} Uzaktan/Yüksek Hacimli Şut Profili`,
+        target: side,
+        metric: "shots",
+        multiplier: 1.05,
+        explanation: `${att.name} çok şut deniyor ama isabet oranı düşük (%${Math.round(ratio * 100)} — uzaktan/bloklanan şut ağırlıklı). Normal Şut Üst için güçlü, İsabetli Şut için temkinli profil.`,
+      });
+    } else if (ratio >= 0.395 && (defPct.shotsAgainst ?? 50) >= 52) {
+      mult(bucket, "sot", 1.07);
+      reactions.push({
+        id: `clinical-sot-${side}`,
+        title: `${att.name} Klinik Bitirici (Yüksek İsabet)`,
+        target: side,
+        metric: "sot",
+        multiplier: 1.07,
+        explanation: `${att.name} şutlarını yüksek isabet oranıyla (%${Math.round(ratio * 100)}) çerçeveye gönderiyor — İsabetli Şut Üst için verimli eşleşme.`,
+      });
+    }
+  };
+  checkShotQuality(H, ap, hp, "home");
+  checkShotQuality(A, hp, ap, "away");
+
+  // 13) İNATÇI İLK YARI SAVUNMASI × FAVORİ PANİK ABLUKASI (Game State)
+  const htConcededAvg = (t: TeamInfo) => {
+    const vals = t.matches.filter((m) => m.hta !== null).map((m) => m.hta as number);
+    return vals.length >= 5 ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+  };
+  const checkStubbornHt = (
+    fav: TeamInfo,
+    dog: TeamInfo,
+    favPct: typeof hp,
+    dogPct: typeof hp,
+    favSide: "home" | "away"
+  ) => {
+    const strDiff = (favPct.strength ?? 50) - (dogPct.strength ?? 50);
+    const dogHtConc = htConcededAvg(dog);
+    if (strDiff >= 24 && (favPct.possession ?? 50) >= 58 && (dogPct.possession ?? 50) <= 47 && dogHtConc !== null && dogHtConc <= 0.48) {
+      const favBucket = favSide === "home" ? home : away;
+      mult(favBucket, "corners", 1.07);
+      mult(favBucket, "shots", 1.05);
+      mult(home, "htGoals", 0.93);
+      mult(away, "htGoals", 0.93);
+      reactions.push({
+        id: `stubborn-ht-siege-${favSide}`,
+        title: `${fav.name} Geç Çözülme / Panik Ablukası`,
+        target: favSide,
+        metric: "corners",
+        multiplier: 1.07,
+        explanation: `${dog.name} ilk yarıları çok iyi kilitliyor (ort. ${dogHtConc.toFixed(2)} İY gol yiyor). Skor 0-0 uzadıkça ${fav.name} 2. yarıda yoğun korner ve şut ablukasına girer.`,
+      });
+      reactions.push({
+        id: `stubborn-ht-under`,
+        title: `${dog.name} İnatçı İlk Yarı Savunması`,
+        target: "both",
+        metric: "htGoals",
+        multiplier: 0.93,
+        explanation: `${dog.name} ilk 45 dakikada çok az gol yiyor (ort. ${dogHtConc.toFixed(2)}). İlk yarı kilitli başlayabilir.`,
+      });
+    }
+  };
+  checkStubbornHt(H, A, hp, ap, "home");
+  checkStubbornHt(A, H, ap, hp, "away");
+
+  // 14) ELİT PAS İSABETİ × SABIRSIZ PRES (Faul & Kart Asimetrisi)
+  const checkPassPress = (
+    presser: TeamInfo,
+    passer: TeamInfo,
+    pPct: typeof hp,
+    cPct: typeof hp,
+    pSide: "home" | "away"
+  ) => {
+    if (hasRx(`foul-press-${pSide}`)) return;
+    const passAcc = cPct.passAcc ?? 50;
+    const poss = cPct.possession ?? 50;
+    const press = pPct.press ?? 50;
+    if (passAcc >= 72 && poss >= 60 && press >= 66) {
+      const bucket = pSide === "home" ? home : away;
+      mult(bucket, "fouls", 1.07);
+      mult(bucket, "yellow", 1.08);
+      reactions.push({
+        id: `pass-press-foul-${pSide}`,
+        title: `${passer.name} Pas Çemberi × ${presser.name} Presi`,
+        target: pSide,
+        metric: "yellow",
+        multiplier: 1.08,
+        explanation: `${passer.name} elit pas isabetiyle (%${passAcc} dilim) top çevirirken ${presser.name}'in sabırsız presi (%${press}) geç müdahalelere, faul ve sarı kartlara yol açar.`,
+      });
+    }
+  };
+  checkPassPress(H, A, hp, ap, "home");
+  checkPassPress(A, H, ap, hp, "away");
+
+  // 15) İKİNCİ YARI ÇÖZÜLME / GEÇ GOL PROFİLİ
+  const secondHalfProfile = (t: TeamInfo) => {
+    const valid = t.matches.filter((m) => m.htf !== null && m.hta !== null);
+    if (valid.length < 6) return null;
+    let tot2H = 0;
+    let totAll = 0;
+    for (const m of valid) {
+      const g2 = Math.max(0, m.gf - (m.htf as number)) + Math.max(0, m.ga - (m.hta as number));
+      tot2H += g2;
+      totAll += m.gf + m.ga;
+    }
+    return { shAvg: tot2H / valid.length, shShare: totAll > 0 ? tot2H / totAll : 0.5 };
+  };
+  const h2H = secondHalfProfile(H);
+  const a2H = secondHalfProfile(A);
+  if (h2H && a2H && h2H.shAvg >= 1.75 && a2H.shAvg >= 1.75 && (h2H.shShare + a2H.shShare) / 2 >= 0.58) {
+    mult(home, "goals", 1.05);
+    mult(away, "goals", 1.05);
+    reactions.push({
+      id: "late-goals-surge",
+      title: "İkinci Yarı Çözülme & Geç Gol Profili",
+      target: "both",
+      metric: "goals",
+      multiplier: 1.06,
+      explanation: `Her iki takımın maçlarında da gollerin büyük kısmı 2. yarıda geliyor (${H.name} ort. ${h2H.shAvg.toFixed(2)}, ${A.name} ort. ${a2H.shAvg.toFixed(2)} 2. yarı golü). Maç sonuna doğru açılma ve Gol Üst ihtimali yüksek.`,
+    });
+  }
+
+  // 16) OYUNCU BAZLI EKSİK ETKİSİ (Kullanıcının "Eksik / Yedek" işaretlediği oyuncular)
   const applyMissingPlayers = (
     team: TeamInfo,
     opp: TeamInfo,
