@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { loadConfig } from "../football/store";
-import { NbaPropLine, NbaStatKey } from "./types";
+import { fetchOddsPapiBasketProps } from "../oddspapi";
+import { BasketLeague, NbaPropLine, NbaStatKey } from "./types";
 
 const BASE = "https://api.the-odds-api.com/v4/sports/basketball_nba";
 const EVENTS_TTL_MS = 60 * 60 * 1000; // 60 dk (0 kredi)
@@ -83,8 +84,25 @@ const PREFERRED_BOOKS = ["onexbet", "draftkings", "fanduel", "betmgm"];
 export async function fetchNbaPlayerProps(
   homeName: string,
   awayName: string,
-  allowNetwork = true
+  allowNetwork = true,
+  league: BasketLeague = "nba"
 ): Promise<NbaGamePropsResult> {
+  // 1. ÖNCELİK: OddsPapi (Doğrudan 1xBet / Melbet canlı NBA + EuroLeague oyuncu baremleri)
+  const cfg = loadConfig();
+  if (cfg.oddsPapiKey || process.env.ODDSPAPI_API_KEY) {
+    const op = await fetchOddsPapiBasketProps(league, homeName, awayName, allowNetwork);
+    if (op.byPlayer.size > 0 || league === "euroleague" || op.error) {
+      return op;
+    }
+  }
+  if (league === "euroleague") {
+    return {
+      source: null,
+      byPlayer: new Map(),
+      error: allowNetwork ? "EuroLeague canlı 1xBet baremleri için Ayarlar'dan OddsPapi anahtarı ekleyin." : undefined,
+    };
+  }
+
   const cacheKey = `${normNbaName(homeName)}@${normNbaName(awayName)}`;
   const cached = g.__nbaPropsCache!.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) return cached.data;

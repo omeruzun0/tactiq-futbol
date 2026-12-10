@@ -47,6 +47,10 @@ export async function GET() {
     keyPreview: cfg.apiKey ? `${cfg.apiKey.slice(0, 4)}••••${cfg.apiKey.slice(-3)}` : null,
     hasOddsKey: Boolean(cfg.oddsApiKey),
     oddsKeyPreview: cfg.oddsApiKey ? `${cfg.oddsApiKey.slice(0, 4)}••••${cfg.oddsApiKey.slice(-3)}` : null,
+    hasOddsPapiKey: Boolean(cfg.oddsPapiKey),
+    oddsPapiKeyPreview: cfg.oddsPapiKey
+      ? `${cfg.oddsPapiKey.slice(0, 4)}••••${cfg.oddsPapiKey.slice(-4)}`
+      : null,
     season: store.season,
     leagues: perLeague,
     totals: {

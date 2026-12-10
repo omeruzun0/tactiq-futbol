@@ -441,9 +441,8 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
     async (stat: "all" | NbaStatKey, withOdds = false, dir: "all" | "over" | "under" = "all") => {
       setLoadingDaily(true);
       try {
-        const useOdds = !isEuro && withOdds;
         const r = await fetch(
-          `/api/nba/picks?league=${league}&days=${isEuro ? 7 : 2}&stat=${stat}&dir=${dir}&withOdds=${useOdds ? "1" : "0"}`
+          `/api/nba/picks?league=${league}&days=${isEuro ? 7 : 2}&stat=${stat}&dir=${dir}&withOdds=${withOdds ? "1" : "0"}`
         );
         const d = (await r.json()) as NbaPicksResponse;
         setDaily(d);
@@ -481,7 +480,7 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
     setLoadingGame(true);
     try {
       const qs = new URLSearchParams({ gameId: String(gameId), league });
-      if (fetchOdds && !isEuro) qs.set("fetchOdds", "1");
+      if (fetchOdds) qs.set("fetchOdds", "1");
       if (missingIds !== undefined) qs.set("missing", missingIds.join(","));
       const r = await fetch(`/api/nba/game?${qs}`);
       const d = await r.json();
@@ -664,18 +663,16 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                     >
                       Fark (Blowout) Riski: {analysis.game.blowoutRisk}
                     </span>
-                    {!isEuro && (
-                      <button
-                        type="button"
-                        onClick={() => openGame(analysis.game.id, true, analysis.missingPlayerIds)}
-                        className="inline-flex items-center gap-1 rounded-xl bg-orange-500 px-3 py-1.5 text-xs font-extrabold text-slate-950 hover:bg-orange-400"
-                      >
-                        <DollarSign className="h-3.5 w-3.5" />
-                        {analysis.hasRealProps
-                          ? `Canlı Barem (${analysis.oddsSource})`
-                          : "Canlı Barem & Oran Çek (The Odds API)"}
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => openGame(analysis.game.id, true, analysis.missingPlayerIds)}
+                      className="inline-flex items-center gap-1 rounded-xl bg-orange-500 px-3 py-1.5 text-xs font-extrabold text-slate-950 hover:bg-orange-400"
+                    >
+                      <DollarSign className="h-3.5 w-3.5" />
+                      {analysis.hasRealProps
+                        ? `Canlı Barem (${analysis.oddsSource})`
+                        : "Canlı 1xBet Barem & Oran Çek"}
+                    </button>
                   </div>
                 </div>
 
@@ -1112,17 +1109,15 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                       <RefreshCw className={`h-3.5 w-3.5 ${loadingDaily ? "animate-spin" : ""}`} />
                       Hızlı Tara
                     </button>
-                    {!isEuro && (
-                      <button
-                        type="button"
-                        onClick={() => loadDaily(dailyStat, true, dailyDir)}
-                        disabled={loadingDaily}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-orange-500 px-3.5 py-2 text-xs font-extrabold text-slate-950 hover:bg-orange-400"
-                      >
-                        <DollarSign className="h-3.5 w-3.5" />
-                        Canlı Barem/Oranlarla Tara
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => loadDaily(dailyStat, true, dailyDir)}
+                      disabled={loadingDaily}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-orange-500 px-3.5 py-2 text-xs font-extrabold text-slate-950 hover:bg-orange-400"
+                    >
+                      <DollarSign className="h-3.5 w-3.5" />
+                      Canlı 1xBet Baremleriyle Tara
+                    </button>
                   </div>
                 </div>
 

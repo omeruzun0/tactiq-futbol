@@ -2,6 +2,7 @@
 import { leagueById } from "./leagues";
 import { loadConfig } from "./store";
 import { MatchOdds } from "./types";
+import { fetchOddsPapiFootballOdds } from "../oddspapi";
 
 const ESPN_BASE = "https://site.api.espn.com/apis/site/v2/sports/soccer";
 const ODDS_API_BASE = "https://api.the-odds-api.com/v4/sports";
@@ -167,13 +168,20 @@ export async function fetchFixtureOdds(
   leagueId: number,
   fixtureId: number,
   homeName?: string,
-  awayName?: string
+  awayName?: string,
+  allowOddsPapi = false
 ): Promise<MatchOdds | null> {
   const lg = leagueById(leagueId);
   if (!lg) return null;
 
-  // 1) The Odds API (1xBet / Melbet) öncelikli
+  // 0) OddsPapi (Doğrudan 1xBet / Melbet: MS, KG, Goller, Kornerler, Kartlar) — tek maç analizinde
   const cfg = loadConfig();
+  if (allowOddsPapi && (cfg.oddsPapiKey || process.env.ODDSPAPI_API_KEY) && homeName && awayName) {
+    const opOdds = await fetchOddsPapiFootballOdds(leagueId, homeName, awayName);
+    if (opOdds) return opOdds;
+  }
+
+  // 1) The Odds API (1xBet / Melbet) yedek
   if (cfg.oddsApiKey && lg.oddsApiKey && homeName && awayName) {
     const events = await fetchTheOddsApiLeague(lg.oddsApiKey, cfg.oddsApiKey);
     const matched = events.find(

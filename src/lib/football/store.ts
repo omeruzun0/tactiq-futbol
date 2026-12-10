@@ -74,6 +74,7 @@ export interface AppConfig {
   source: DataSource;
   apiKey?: string;
   oddsApiKey?: string;
+  oddsPapiKey?: string;
   leagues: number[];
 }
 
@@ -145,6 +146,7 @@ export function loadConfig(): AppConfig {
         source: parsed.source === "apifootball" ? "apifootball" : "espn",
         apiKey: parsed.apiKey,
         oddsApiKey: parsed.oddsApiKey,
+        oddsPapiKey: parsed.oddsPapiKey,
         leagues: parsed.leagues?.length ? parsed.leagues : DEFAULT_LEAGUE_IDS,
       };
     }
@@ -156,6 +158,9 @@ export function loadConfig(): AppConfig {
   }
   if (!cfg.oddsApiKey && process.env.THE_ODDS_API_KEY) {
     cfg.oddsApiKey = process.env.THE_ODDS_API_KEY;
+  }
+  if (!cfg.oddsPapiKey && process.env.ODDSPAPI_API_KEY) {
+    cfg.oddsPapiKey = process.env.ODDSPAPI_API_KEY;
   }
   g.__fbConfig = cfg;
   return cfg;

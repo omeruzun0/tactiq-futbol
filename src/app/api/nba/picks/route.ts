@@ -51,7 +51,7 @@ export async function GET(req: NextRequest) {
   const days = Math.min(10, Math.max(1, Number(sp.get("days") || defaultDays)));
   const statFilter = (sp.get("stat") || "all") as "all" | NbaStatKey;
   const dirFilter = (sp.get("dir") || "all") as "all" | "over" | "under";
-  const withOdds = league === "nba" && sp.get("withOdds") === "1";
+  const withOdds = sp.get("withOdds") === "1";
 
   const store = loadNbaStore(league);
   const now = Date.now();
@@ -82,12 +82,10 @@ export async function GET(req: NextRequest) {
   for (const gm of upcoming) {
     try {
       // Kredi tasarrufu: canlı barem taramasında yalnızca sıradaki en yakın 6 maç çekilir ve hata varsa durulur
-      const shouldFetchOdds: boolean = league === "nba" && withOdds && !oddsError && oddsAttempts < 6;
+      const shouldFetchOdds: boolean = withOdds && !oddsError && oddsAttempts < 6;
       if (shouldFetchOdds) oddsAttempts++;
       const propsData: Awaited<ReturnType<typeof fetchNbaPlayerProps>> =
-        league === "nba"
-          ? await fetchNbaPlayerProps(gm.home.name, gm.away.name, shouldFetchOdds)
-          : { source: null, byPlayer: new Map(), remainingCredits: undefined, error: undefined };
+        await fetchNbaPlayerProps(gm.home.name, gm.away.name, shouldFetchOdds, league);
       if (propsData.error && !oddsError) oddsError = propsData.error;
       if (propsData.remainingCredits !== undefined) remainingCredits = propsData.remainingCredits;
       if (propsData.byPlayer.size > 0) realOddsGames++;

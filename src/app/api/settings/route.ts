@@ -3,6 +3,7 @@ import { DEFAULT_LEAGUE_IDS } from "@/lib/football/leagues";
 import { clearOddsCache } from "@/lib/football/odds";
 import { DataSource, loadConfig, saveConfig } from "@/lib/football/store";
 import { getSyncState, startSync } from "@/lib/football/sync";
+import { clearOddsPapiCache } from "@/lib/oddspapi";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +12,7 @@ export async function POST(req: NextRequest) {
     source?: DataSource;
     apiKey?: string;
     oddsApiKey?: string;
+    oddsPapiKey?: string;
     leagues?: number[];
     action?: "sync" | "save";
   };
@@ -22,10 +24,13 @@ export async function POST(req: NextRequest) {
       apiKey: body.apiKey !== undefined ? body.apiKey.trim() || undefined : cfg.apiKey,
       oddsApiKey:
         body.oddsApiKey !== undefined ? body.oddsApiKey.trim() || undefined : cfg.oddsApiKey,
+      oddsPapiKey:
+        body.oddsPapiKey !== undefined ? body.oddsPapiKey.trim() || undefined : cfg.oddsPapiKey,
       leagues: body.leagues?.length ? body.leagues : cfg.leagues ?? DEFAULT_LEAGUE_IDS,
     };
     saveConfig(next);
     clearOddsCache();
+    clearOddsPapiCache();
     const st = getSyncState();
     if (st.phase === "error") Object.assign(st, { phase: "idle", error: undefined });
   }

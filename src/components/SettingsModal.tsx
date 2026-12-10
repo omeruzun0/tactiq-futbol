@@ -9,6 +9,8 @@ export interface StatusData {
   keyPreview: string | null;
   hasOddsKey?: boolean;
   oddsKeyPreview?: string | null;
+  hasOddsPapiKey?: boolean;
+  oddsPapiKeyPreview?: string | null;
   season: number;
   leagues: Array<{ id: number; name: string; enabled: boolean; finished: number; withStats: number }>;
   totals: { fixtures: number; finished: number; withStats: number };
@@ -39,6 +41,7 @@ export default function SettingsModal({
   const [source, setSource] = useState<"espn" | "apifootball">("espn");
   const [apiKey, setApiKey] = useState("");
   const [oddsApiKey, setOddsApiKey] = useState("");
+  const [oddsPapiKey, setOddsPapiKey] = useState("");
   const [leagues, setLeagues] = useState<number[]>([]);
   const [saving, setSaving] = useState(false);
 
@@ -65,12 +68,14 @@ export default function SettingsModal({
                 source,
                 apiKey: apiKey || undefined,
                 oddsApiKey: oddsApiKey || undefined,
+                oddsPapiKey: oddsPapiKey || undefined,
                 leagues,
               }
         ),
       });
       setApiKey("");
       setOddsApiKey("");
+      setOddsPapiKey("");
       onSaved();
     } finally {
       setSaving(false);
@@ -150,7 +155,42 @@ export default function SettingsModal({
             </div>
           )}
 
-          {/* The Odds API (1xBet / Melbet Gerçek Oranları) */}
+          {/* OddsPapi — Doğrudan 1xBet / Melbet Canlı Barem & Oranlar (NBA + EuroLeague + Futbol) */}
+          <div className="rounded-xl border border-emerald-500/35 bg-emerald-950/15 p-4">
+            <label className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
+              <KeyRound className="h-3.5 w-3.5 text-emerald-400" />
+              1xBet / Melbet Canlı Barem Kaynağı — OddsPapi (NBA • EuroLeague • Futbol)
+              {status?.oddsPapiKeyPreview && (
+                <span className="ml-auto font-mono text-[11px] text-emerald-400">
+                  Aktif: {status.oddsPapiKeyPreview}
+                </span>
+              )}
+            </label>
+            <input
+              type="password"
+              value={oddsPapiKey}
+              onChange={(e) => setOddsPapiKey(e.target.value)}
+              placeholder={
+                status?.hasOddsPapiKey
+                  ? "Değiştirmek için yeni OddsPapi anahtarı girin"
+                  : "oddspapi.io API anahtarınızı yapıştırın (doğrudan 1xBet/Melbet baremleri)"
+              }
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+            />
+            <p className="mt-1.5 text-[11px] text-slate-400">
+              <a
+                href="https://oddspapi.io"
+                target="_blank"
+                rel="noreferrer"
+                className="text-emerald-400 underline"
+              >
+                oddspapi.io
+              </a>{" "}
+              anahtarıyla NBA + EuroLeague 8/8 oyuncu bahisleri ve Futbol 1xBet (Gol, KG, Korner, Kart) canlı baremleri doğrudan çekilir (4 saat önbellekli).
+            </p>
+          </div>
+
+          {/* The Odds API (Yedek Canlı Oran Kaynağı) */}
           <div className="rounded-xl border border-cyan-500/30 bg-cyan-950/15 p-4">
             <label className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-cyan-300">
               <KeyRound className="h-3.5 w-3.5 text-cyan-400" />

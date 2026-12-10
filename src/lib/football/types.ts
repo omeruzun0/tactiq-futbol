@@ -122,6 +122,10 @@ export interface MatchOdds {
   underOdds?: number;
   doubleChance1X?: number;
   doubleChanceX2?: number;
+  bttsYes?: number;
+  bttsNo?: number;
+  /** Anahtar: "${famKey}:${line}" (ör. "corners:total:9.5", "yellow:total:3.5", "goals:total:2.5") */
+  lines?: Record<string, { over?: number; under?: number }>;
 }
 
 export interface EvaluatedPick {

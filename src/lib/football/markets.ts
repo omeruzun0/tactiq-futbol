@@ -139,9 +139,16 @@ export function evaluateCountLine(
     fairOdds: p > 0 ? Math.round((1 / p) * 100) / 100 : 99,
   };
 
-  if (odds && fam.key === "goals:total" && odds.totalLine === line) {
-    const bo = dir === "over" ? odds.overOdds : odds.underOdds;
-    return attachOdds(base, bo, odds.provider);
+  if (odds) {
+    const exactLine = odds.lines?.[`${fam.key}:${line}`];
+    if (exactLine) {
+      const bo = dir === "over" ? exactLine.over : exactLine.under;
+      if (bo) return attachOdds(base, bo, odds.provider);
+    }
+    if (fam.key === "goals:total" && odds.totalLine === line) {
+      const bo = dir === "over" ? odds.overOdds : odds.underOdds;
+      return attachOdds(base, bo, odds.provider);
+    }
   }
   return base;
 }
@@ -169,6 +176,8 @@ export function evaluateOutcome(sel: OutcomeSelection, odds?: MatchOdds | null):
     else if (sel.key === "ms:2") bo = odds.awayWin;
     else if (sel.key === "cs:1x") bo = odds.doubleChance1X;
     else if (sel.key === "cs:x2") bo = odds.doubleChanceX2;
+    else if (sel.key === "kg:var") bo = odds.bttsYes;
+    else if (sel.key === "kg:yok") bo = odds.bttsNo;
     return attachOdds(base, bo, odds.provider);
   }
   return base;
