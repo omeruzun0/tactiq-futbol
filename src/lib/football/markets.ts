@@ -242,7 +242,16 @@ function isPlayableLine(
     return Math.abs(line - fam.mean) <= 1.05;
   }
 
-  // 1xBet / Melbet ana barem penceresi
+  // 1xBet / Melbet ana barem penceresi (yüksek hacimli şut/faul pazarlarında doğal standart sapmaya uygun aralık)
+  if (fam.key === "shots:total" || fam.key === "fouls:total") {
+    return Math.abs(line - fam.mean) <= 3.6;
+  }
+  if (fam.key === "shots:home" || fam.key === "shots:away" || fam.key === "fouls:home" || fam.key === "fouls:away") {
+    return Math.abs(line - fam.mean) <= 2.6;
+  }
+  if (fam.key === "corners:total") {
+    return Math.abs(line - fam.mean) <= 2.2;
+  }
   return Math.abs(line - fam.mean) <= 1.65;
 }
 
@@ -282,7 +291,15 @@ export function rankTopPicks(
   const best = new Map<string, EvaluatedPick>();
 
   const consider = (familyKey: string, rawPick: EvaluatedPick, isStatMarket: boolean) => {
-    if (groupFilter && rawPick.group !== groupFilter) return;
+    if (groupFilter) {
+      if (groupFilter === "shots") {
+        if (!familyKey.startsWith("shots:")) return;
+      } else if (groupFilter === "sot") {
+        if (!familyKey.startsWith("sot:")) return;
+      } else if (rawPick.group !== groupFilter) {
+        return;
+      }
+    }
 
     // İddaa profilindeysek canlı uluslararası oranı İddaa marjına uyarla (~%6.5 düşüş), 1xBet/Melbet'te direkt kullan
     const pick: EvaluatedPick =

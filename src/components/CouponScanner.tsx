@@ -185,7 +185,8 @@ export default function CouponScanner({
               { id: "Maç Sonucu", label: "MS / Çifte Şans" },
               { id: "Korner", label: "Korner" },
               { id: "Faul", label: "Faul" },
-              { id: "Şut", label: "Şut / İsabetli" },
+              { id: "shots", label: "Şut (Normal)" },
+              { id: "sot", label: "İsabetli Şut" },
               { id: "Kart", label: "Kart" },
               { id: "Ofsayt", label: "Ofsayt" },
             ] as const
