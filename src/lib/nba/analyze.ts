@@ -579,15 +579,23 @@ export function analyzeNbaGame(
   processSide(H, A, "home", homeB2B);
   processSide(A, H, "away", awayB2B);
 
-  const minRotationMin = league === "euroleague" ? 17 : 20;
+  const minRotationMin = league === "euroleague" ? 20 : 25;
   const minEstLines: Record<NbaStatKey, number> =
     league === "euroleague"
-      ? { pts: 6.5, reb: 3.5, ast: 2.5, tpm: 1.5, pra: 12.5, pr: 9.5, pa: 8.5, ra: 5.5 }
-      : { pts: 8.5, reb: 3.5, ast: 2.5, tpm: 1.5, pra: 14.5, pr: 11.5, pa: 10.5, ra: 5.5 };
+      ? { pts: 8.5, reb: 4.5, ast: 3.5, tpm: 1.5, pra: 15.5, pr: 12.5, pa: 11.5, ra: 6.5 }
+      : { pts: 10.5, reb: 4.5, ast: 3.5, tpm: 1.5, pra: 18.5, pr: 14.5, pa: 13.5, ra: 7.5 };
+  const minTpmAvg = league === "euroleague" ? 1.4 : 1.8;
 
   const topPicks: NbaGameAnalysis["topPicks"] = [];
   for (const pl of allPlayers) {
     if (pl.missing || pl.injuryStatus) continue;
+    const isMainMarketPlayer =
+      league === "euroleague"
+        ? pl.avgMin >= minRotationMin &&
+          (pl.props.pts.seasonAvg >= 8.5 || pl.props.reb.seasonAvg >= 5.0 || pl.props.ast.seasonAvg >= 3.5)
+        : pl.avgMin >= minRotationMin &&
+          (pl.props.pts.seasonAvg >= 11.0 || pl.props.reb.seasonAvg >= 6.5 || pl.props.ast.seasonAvg >= 4.5);
+
     for (const stat of ALL_NBA_STATS) {
       const pr = pl.props[stat];
       if (pr.isRealLine) {
@@ -595,8 +603,9 @@ export function analyzeNbaGame(
         if (pr.bestOdds && (pr.bestOdds < 1.45 || pr.bestOdds > 2.45)) continue;
         if (!pr.bestOdds && (pr.bestProb < 55 || pr.bestProb > 71)) continue;
       } else {
-        // Tahmini barem: sadece sitelerde gerçekten açılan süre + barem + 1.41+ adil oran (1.20'likleri ele)
-        if (pl.avgMin < minRotationMin) continue;
+        // Tahmini barem: sadece Stake/Melbet'in gerçekten market açtığı ana oyuncular ve baremler + 1.41+ adil oran
+        if (!isMainMarketPlayer) continue;
+        if (stat === "tpm" && pr.seasonAvg < minTpmAvg) continue;
         if (pr.line < minEstLines[stat]) continue;
         if (pr.bestProb < 55 || pr.bestProb > 71) continue;
       }
