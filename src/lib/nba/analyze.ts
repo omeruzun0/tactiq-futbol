@@ -279,9 +279,8 @@ export function analyzeNbaGame(
       const injStatus = injuryByPlayerId.get(p.id) ?? injuryByName.get(normNbaName(p.name));
 
       const recent5 = p.logs.slice(-5);
-      const recent10 = p.logs.slice(-10);
       const l5Min = mean(recent5.map((l) => l.min));
-      let projMin = 0.5 * l5Min + 0.3 * mean(recent10.map((l) => l.min)) + 0.2 * p.avgMin;
+      let projMin = 0.65 * l5Min + 0.35 * p.avgMin;
 
       let blowoutFactor = 1;
       const starMinThreshold = league === "euroleague" ? 24 : 28;
@@ -306,14 +305,12 @@ export function analyzeNbaGame(
         projected: number,
         vals: number[],
         l5Vals: number[],
-        l10Vals: number[],
         topSimLogs: Array<{ log: RawPlayerSeason["logs"][number]; sim: number }>,
         dvpFactor: number,
         usageBoost: number
       ): NbaPropEvaluation => {
         const seasonAvg = mean(vals);
         const l5Avg = mean(l5Vals);
-        const l10Avg = mean(l10Vals);
 
         // Ev / Deplasman ve H2H (bu sezon bu rakibe karşı) kırılımı
         const homeVals = p.logs.filter((l) => l.isHome).map((l) => logStatVal(l, stat));
@@ -332,8 +329,8 @@ export function analyzeNbaGame(
         const sd = stdDev(vals, seasonAvg, stat === "tpm");
 
         const realProp = findRealProp(propsData, p.name, stat);
-        // Gerçek bürolar (Stake/Melbet/DraftKings) ana baremi sağa çarpık dağılımın medyanına (ort - 0.25) koyar
-        const marketAnchor = 0.6 * seasonAvg + 0.4 * l10Avg;
+        // Gerçek bürolar (1xBet/Melbet/Stake) ana baremi sağa çarpık dağılımın medyanına (ort - 0.25) koyar
+        const marketAnchor = 0.65 * seasonAvg + 0.35 * l5Avg;
         const estLine = Math.max(0.5, Math.floor(marketAnchor - 0.25) + 0.5);
         const line = realProp ? realProp.line : estLine;
 
@@ -349,16 +346,14 @@ export function analyzeNbaGame(
 
         const hitCheck = (v: number) => (bestSide === "over" ? v > line : v < line);
         const l5Hit = l5Vals.filter(hitCheck).length;
-        const l10Hit = l10Vals.filter(hitCheck).length;
         const seasonHit = vals.filter(hitCheck).length;
         const simHit = topSimLogs.filter((x) => hitCheck(logStatVal(x.log, stat))).length;
 
         const l5Rate = l5Vals.length ? l5Hit / l5Vals.length : bestProb;
-        const l10Rate = l10Vals.length ? l10Hit / l10Vals.length : bestProb;
         const simRate = topSimLogs.length ? simHit / topSimLogs.length : bestProb;
 
-        let conf =
-          100 * (0.5 * bestProb + 0.18 * l5Rate + 0.15 * l10Rate + 0.17 * simRate);
+        // Son 5 maç + model olasılığı + benzer rakipler (Son 10 kullanılmaz)
+        let conf = 100 * (0.5 * bestProb + 0.33 * l5Rate + 0.17 * simRate);
         if (valueEdge !== undefined && valueEdge > 0) conf += Math.min(5, valueEdge * 0.4);
         if (realProp) conf += 2;
         if (isMissing) conf = 0;
@@ -402,7 +397,7 @@ export function analyzeNbaGame(
           projected: r1(projected),
           seasonAvg: r1(seasonAvg),
           l5Avg: r1(l5Avg),
-          l10Avg: r1(l10Avg),
+          l10Avg: r1(l5Avg),
           similarAvg: similarAvg !== null ? r1(similarAvg) : null,
           homeAvg,
           awayAvg,
@@ -424,7 +419,7 @@ export function analyzeNbaGame(
           confidence: Math.max(0, Math.min(98, Math.round(conf))),
           hits: {
             l5: { hit: l5Hit, total: l5Vals.length },
-            l10: { hit: l10Hit, total: l10Vals.length },
+            l10: { hit: l5Hit, total: l5Vals.length },
             season: { hit: seasonHit, total: vals.length },
             similar: { hit: simHit, total: topSimLogs.length },
           },
@@ -439,15 +434,12 @@ export function analyzeNbaGame(
       const evalSingleStat = (stat: "pts" | "reb" | "ast" | "tpm"): NbaPropEvaluation => {
         const vals = p.logs.map((l) => l[stat]);
         const l5Vals = recent5.map((l) => l[stat]);
-        const l10Vals = recent10.map((l) => l[stat]);
         const seasonAvg = mean(vals);
         const l5Avg = mean(l5Vals);
-        const l10Avg = mean(l10Vals);
 
         const rateSeason = seasonAvg / Math.max(1, p.avgMin);
-        const rateL10 = l10Avg / Math.max(1, mean(recent10.map((l) => l.min)));
         const rateL5 = l5Avg / Math.max(1, l5Min);
-        const blendedRate = 0.4 * rateL5 + 0.35 * rateL10 + 0.25 * rateSeason;
+        const blendedRate = 0.6 * rateL5 + 0.4 * rateSeason;
         let baseProj = blendedRate * projMin;
 
         const weightedSims = p.logs.map((l) => ({
@@ -482,7 +474,7 @@ export function analyzeNbaGame(
           baseProj * paceFactor * dvpFactor * b2bFactor * usageBoost * homeAwayFactor
         );
 
-        return finalizeEvaluation(stat, projected, vals, l5Vals, l10Vals, topSimLogs, dvpFactor, usageBoost);
+        return finalizeEvaluation(stat, projected, vals, l5Vals, topSimLogs, dvpFactor, usageBoost);
       };
 
       const ptsProp = evalSingleStat("pts");
@@ -500,7 +492,6 @@ export function analyzeNbaGame(
         );
         const vals = p.logs.map((l) => logStatVal(l, stat));
         const l5Vals = recent5.map((l) => logStatVal(l, stat));
-        const l10Vals = recent10.map((l) => logStatVal(l, stat));
         const weightedSims = p.logs.map((l) => ({
           log: l,
           sim: nbaStyleSimilarity(ds, l.oppId, opp.id, stat),
@@ -514,7 +505,7 @@ export function analyzeNbaGame(
         const usageAvg = mean(
           parts.map((k) => (k === "pts" ? usageBoostPts : k === "reb" ? usageBoostReb : usageBoostAst))
         );
-        return finalizeEvaluation(stat, projSum, vals, l5Vals, l10Vals, topSimLogs, dvpAvg, usageAvg);
+        return finalizeEvaluation(stat, projSum, vals, l5Vals, topSimLogs, dvpAvg, usageAvg);
       };
 
       const props: Record<NbaStatKey, NbaPropEvaluation> = {
@@ -549,7 +540,7 @@ export function analyzeNbaGame(
         similarity: Math.round(nbaStyleSimilarity(ds, l.oppId, opp.id, "pts") * 100),
       });
 
-      const recentLogs = p.logs.slice(-10).reverse().map(toLog);
+      const recentLogs = p.logs.slice(-5).reverse().map(toLog);
       const similarLogs = [...p.logs]
         .map(toLog)
         .sort((a, b) => b.similarity - a.similarity)

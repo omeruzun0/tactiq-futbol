@@ -168,7 +168,7 @@ function PlayerDetailCard({ player }: { player: NbaPlayerAnalysis }) {
     setSiteOddsText(p.bestOdds ? String(p.bestOdds) : "");
   }, [player.id, stat, player.props]);
 
-  // Kullanıcının girdiği Stake/Melbet baremine göre anlık olasılık & L5/L10/Benzer isabet
+  // Kullanıcının girdiği bareme göre anlık olasılık & Son 5 / Benzer isabet
   const safeStd = Math.max(stat === "tpm" ? 0.7 : 1.25, prop.stdDev);
   const pOver = Math.min(0.95, Math.max(0.05, 1 - normalCdf((customLine - prop.projected) / safeStd)));
   const probPct = Math.round((customDir === "over" ? pOver : 1 - pOver) * 1000) / 10;
@@ -176,7 +176,6 @@ function PlayerDetailCard({ player }: { player: NbaPlayerAnalysis }) {
 
   const l5Logs = player.recentLogs.slice(0, 5).reverse();
   const l5Hit = l5Logs.filter((l) => check(l[stat])).length;
-  const l10Hit = player.recentLogs.filter((l) => check(l[stat])).length;
   const simHit = player.similarLogs.filter((l) => check(l[stat])).length;
 
   const siteOdds = parseFloat(siteOddsText.replace(",", "."));
@@ -184,12 +183,11 @@ function PlayerDetailCard({ player }: { player: NbaPlayerAnalysis }) {
   const implied = hasSiteOdds ? 100 / siteOdds : null;
   const edge = implied !== null ? Math.round((probPct - implied) * 10) / 10 : null;
 
-  // Kullanıcının girdiği barem ve orana göre anlık Güven Puanı (analyze.ts ile birebir aynı formül)
+  // Kullanıcının girdiği barem ve orana göre anlık Güven Puanı (analyze.ts ile birebir aynı Son 5 formülü)
   const pDec = probPct / 100;
   const l5Rate = l5Logs.length ? l5Hit / l5Logs.length : pDec;
-  const l10Rate = player.recentLogs.length ? l10Hit / player.recentLogs.length : pDec;
   const simRate = player.similarLogs.length ? simHit / player.similarLogs.length : pDec;
-  let customConfRaw = 100 * (0.5 * pDec + 0.18 * l5Rate + 0.15 * l10Rate + 0.17 * simRate);
+  let customConfRaw = 100 * (0.5 * pDec + 0.33 * l5Rate + 0.17 * simRate);
   if (edge !== null && edge > 0) customConfRaw += Math.min(5, edge * 0.4);
   if (hasSiteOdds) customConfRaw += 2;
   const customConf = player.missing ? 0 : Math.min(95, Math.max(20, Math.round(customConfRaw)));
@@ -254,10 +252,8 @@ function PlayerDetailCard({ player }: { player: NbaPlayerAnalysis }) {
             </div>
           </div>
           <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-2.5">
-            <div className="text-[10px] text-slate-400">Son 5 / Son 10</div>
-            <div className="text-lg font-bold text-white">
-              {prop.l5Avg} <span className="text-xs text-slate-500">/ {prop.l10Avg}</span>
-            </div>
+            <div className="text-[10px] text-slate-400">Son 5 Maç Ort.</div>
+            <div className="text-lg font-bold text-white">{prop.l5Avg}</div>
             <div className="text-[10px] text-cyan-300">
               Benzer: {prop.similarAvg ?? "-"}
               {prop.h2hValues && prop.h2hValues.length > 0 && (
@@ -271,7 +267,7 @@ function PlayerDetailCard({ player }: { player: NbaPlayerAnalysis }) {
           <div className="flex items-center justify-between text-[11px] text-slate-400">
             <span>Son 5 Maç ({fmtLine(customLine)} baremine göre)</span>
             <span className="font-bold text-emerald-400">
-              L5: {l5Hit}/{l5Logs.length} • L10: {l10Hit}/{player.recentLogs.length} • Benzer: {simHit}/{player.similarLogs.length}
+              Son 5: {l5Hit}/{l5Logs.length} • Benzer: {simHit}/{player.similarLogs.length}
             </span>
           </div>
           <MiniL5Bars
@@ -473,7 +469,7 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
 
   const loadDaily = useCallback(
     async (withOdds = true, force = false) => {
-      const cacheKey = `tactiq_basket_live_v2:${league}`;
+      const cacheKey = `tactiq_basket_live_v3:${league}`;
       if (withOdds && !force) {
         const cached = readBrowserCache<NbaPicksResponse>(cacheKey);
         if (cached && cached.data.allPicks?.length > 0) {
@@ -535,7 +531,7 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
 
   const openGame = async (gameId: number, fetchOdds = false, missingIds?: number[], force = false) => {
     setSelectedGameId(gameId);
-    const gCacheKey = `tactiq_basket_game_v2:${league}:${gameId}`;
+    const gCacheKey = `tactiq_basket_game_v3:${league}:${gameId}`;
     if (!fetchOdds && !force && missingIds === undefined) {
       const cached = readBrowserCache<
         NbaGameAnalysis & { remainingCredits?: number | null; oddsError?: string | null }
@@ -989,7 +985,6 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                             <div className="mt-1.5 flex flex-wrap gap-x-3 text-[11px] text-slate-400">
                               <span>Proj: <strong className="text-white">{pr.projected}</strong></span>
                               <span>Son 5: <strong className="text-emerald-400">{pr.hits.l5.hit}/{pr.hits.l5.total}</strong></span>
-                              <span>Son 10: <strong className="text-slate-200">{pr.hits.l10.hit}/{pr.hits.l10.total}</strong></span>
                               {pr.hits.similar.total > 0 && (
                                 <span>Benzer: <strong className="text-cyan-300">{pr.hits.similar.hit}/{pr.hits.similar.total}</strong></span>
                               )}
@@ -1171,7 +1166,7 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                       Günün En Güçlü {leagueTitle} Oyuncu Tahminleri (Sayı • Ribaund • Asist • 3PT • Kombolar)
                     </h2>
                     <p className="mt-0.5 text-xs text-slate-400">
-                      Tempo, hücum/savunma verimliliği, mevki bazlı savunma (DvP), benzer rakipler, Ev/Dep, H2H ve Son 5/10 performansı tarar.
+                      Tempo, hücum/savunma verimliliği, mevki bazlı savunma (DvP), benzer rakipler, Ev/Dep, H2H ve Son 5 maç performansı tarar.
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
