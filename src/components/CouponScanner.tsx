@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { BookmakerProfile, EvaluatedPick, MatchOdds } from "@/lib/football/types";
+import { evalFootballStakeTier } from "@/lib/stakeTier";
 import {
   ArrowRight,
   Flame,
@@ -53,6 +54,7 @@ export default function CouponScanner({
   const [legs, setLegs] = useState<number>(4);
   const [mode, setMode] = useState<"all" | "real_odds" | "stats">("real_odds");
   const [data, setData] = useState<CouponResponse | null>(null);
+  const [onlyHighStake, setOnlyHighStake] = useState(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -224,10 +226,11 @@ export default function CouponScanner({
               {data.coupon.legs.map((item, i) => {
                 const p = item.bestPick;
                 const displayOdds = p.bookOdds ?? p.fairOdds;
+                const stake = evalFootballStakeTier(p);
                 return (
                   <div
                     key={item.fixtureId}
-                    className="flex flex-col gap-2 rounded-xl border border-slate-800 bg-slate-950/75 p-3.5 sm:flex-row sm:items-center sm:justify-between"
+                    className={`flex flex-col gap-2 rounded-xl border bg-slate-950/75 p-3.5 sm:flex-row sm:items-center sm:justify-between ${stake.borderClass}`}
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-400">
@@ -241,6 +244,9 @@ export default function CouponScanner({
                             hour: "2-digit",
                             minute: "2-digit",
                           })}
+                        </span>
+                        <span className={`rounded-full border px-2 py-0.5 font-extrabold ${stake.badgeClass}`}>
+                          {stake.label}
                         </span>
                         {item.topReaction && (
                           <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-300">
@@ -298,25 +304,55 @@ export default function CouponScanner({
           </div>
 
           {/* Tüm Taranan Maçlar Listesi */}
+          {(() => {
+            const highList = data.allScanned.filter(
+              (item) => evalFootballStakeTier(item.bestPick).tier === "high"
+            );
+            const shownScanned = onlyHighStake ? highList : data.allScanned;
+            return (
           <div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-4">
-            <h3 className="mb-3 flex items-center gap-2 text-sm font-bold text-white">
-              <ShieldCheck className="h-4 w-4 text-cyan-400" />
-              Tüm Taranan Maçlar — En Güvenilir Oynanabilir Tercihler ({data.allScanned.length})
-            </h3>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="flex items-center gap-2 text-sm font-bold text-white">
+                <ShieldCheck className="h-4 w-4 text-cyan-400" />
+                Tüm Taranan Maçlar — En Güvenilir Oynanabilir Tercihler ({shownScanned.length})
+              </h3>
+              <button
+                type="button"
+                onClick={() => setOnlyHighStake((v) => !v)}
+                className={`rounded-full border px-3 py-1 text-xs font-extrabold transition ${
+                  onlyHighStake
+                    ? "border-emerald-400 bg-emerald-500 text-slate-950"
+                    : "border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
+                }`}
+              >
+                ★ Sadece Yüksek Kasa (%3-5) ({highList.length})
+              </button>
+            </div>
+            {shownScanned.length === 0 ? (
+              <p className="py-4 text-center text-xs text-slate-400">
+                Şu an 72+ güven ve tüm yüksek kasa kurallarını geçen maç yok. Standart tercihler için filtreyi kapatabilirsin.
+              </p>
+            ) : (
             <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-              {data.allScanned.map((item) => {
+              {shownScanned.map((item) => {
                 const p = item.bestPick;
                 const displayOdds = p.bookOdds ?? p.fairOdds;
+                const stake = evalFootballStakeTier(p);
                 return (
                   <button
                     key={item.fixtureId}
                     type="button"
                     onClick={() => onSelectMatch(item.home.id, item.away.id, item.fixtureId)}
-                    className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-left transition hover:border-emerald-500/50 hover:bg-slate-900"
+                    className={`rounded-xl border bg-slate-950/60 p-3 text-left transition hover:border-emerald-500/50 hover:bg-slate-900 ${stake.borderClass}`}
                   >
-                    <div className="flex items-center justify-between text-[10px] text-slate-400">
+                    <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-slate-400">
                       <span className="text-emerald-400/90">{item.leagueName}</span>
-                      <span>Güven: <strong className="text-white">{p.confidence}</strong></span>
+                      <div className="flex items-center gap-1.5">
+                        <span className={`rounded-full border px-2 py-0.5 text-[9px] font-extrabold ${stake.badgeClass}`}>
+                          {stake.shortLabel}
+                        </span>
+                        <span>Güven: <strong className="text-white">{p.confidence}</strong></span>
+                      </div>
                     </div>
                     <div className="mt-0.5 text-xs font-bold text-white">
                       {item.home.name} - {item.away.name}
@@ -336,10 +372,13 @@ export default function CouponScanner({
                 );
               })}
             </div>
+            )}
             <p className="mt-2.5 text-[10px] text-slate-500">
               ★ işaretli oranlar doğrudan canlı piyasadan (ESPN/DraftKings) çekilen gerçek oran ve baremlerdir; diğerleri modelin adil oranıdır.
             </p>
           </div>
+            );
+          })()}
         </>
       )}
     </div>

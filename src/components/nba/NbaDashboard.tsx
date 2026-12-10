@@ -10,6 +10,7 @@ import {
   NbaStatKey,
   NbaStyleKey,
 } from "@/lib/nba/types";
+import { evalBasketStakeTier } from "@/lib/stakeTier";
 import {
   Activity,
   AlertTriangle,
@@ -55,6 +56,8 @@ interface NbaDailyPick {
   playerName: string;
   teamAbbr: string;
   pos: string;
+  blowoutRisk?: "Düşük" | "Orta" | "Yüksek";
+  isB2B?: boolean;
   prop: NbaPropEvaluation;
 }
 
@@ -394,12 +397,14 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
   const [selectedPlayerId, setSelectedPlayerId] = useState<number | null>(null);
   const [gameTab, setGameTab] = useState<"picks" | "players" | "injuries" | "style">("picks");
   const [statFilter, setStatFilter] = useState<"all" | NbaStatKey>("all");
+  const [onlyHighStake, setOnlyHighStake] = useState(false);
   const [loadingGame, setLoadingGame] = useState(false);
 
   // Günün Oyuncu Kuponu & Tarayıcı
   const [daily, setDaily] = useState<NbaPicksResponse | null>(null);
   const [loadingDaily, setLoadingDaily] = useState(false);
   const [dailyStat, setDailyStat] = useState<"all" | NbaStatKey>("all");
+  const [dailyOnlyHigh, setDailyOnlyHigh] = useState(false);
 
   const loadStatus = useCallback(async () => {
     const r = await fetch(`/api/nba/status?league=${league}`);
@@ -751,9 +756,41 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                 })}
               </div>
 
-              {gameTab === "picks" && (
+              {gameTab === "picks" && (() => {
+                const enrichedPicks = analysis.topPicks
+                  .filter((tp) => statFilter === "all" || tp.prop.stat === statFilter)
+                  .map((tp) => {
+                    const isB2B =
+                      tp.teamAbbr === analysis.home.abbr
+                        ? analysis.home.isBackToBack
+                        : analysis.away.isBackToBack;
+                    const stake = evalBasketStakeTier({
+                      league,
+                      prop: tp.prop,
+                      blowoutRisk: analysis.game.blowoutRisk,
+                      isB2B,
+                    });
+                    return { tp, stake };
+                  });
+                const highCount = enrichedPicks.filter((x) => x.stake.tier === "high").length;
+                const shownPicks = onlyHighStake
+                  ? enrichedPicks.filter((x) => x.stake.tier === "high")
+                  : enrichedPicks;
+
+                return (
                 <div className="space-y-3">
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setOnlyHighStake((v) => !v)}
+                      className={`rounded-full border px-3 py-1 text-xs font-extrabold transition ${
+                        onlyHighStake
+                          ? "border-emerald-400 bg-emerald-500 text-slate-950"
+                          : "border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
+                      }`}
+                    >
+                      ★ Sadece Yüksek Kasa (%3-5) ({highCount})
+                    </button>
                     {(
                       [
                         { id: "all", label: "Tümü" },
@@ -782,10 +819,13 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                     ))}
                   </div>
 
+                  {shownPicks.length === 0 ? (
+                    <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-6 text-center text-xs text-slate-400">
+                      Bu maçta tüm 4 yüksek kasa kuralını (Güven, Son 5, Benzer Rakipler, Fark/B2B) aynı anda geçen tercih yok. Standart tercihler için filtreyi kapatabilirsin.
+                    </div>
+                  ) : (
                   <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                    {analysis.topPicks
-                      .filter((tp) => statFilter === "all" || tp.prop.stat === statFilter)
-                      .map((tp, idx) => {
+                    {shownPicks.map(({ tp, stake }, idx) => {
                         const pr = tp.prop;
                         return (
                           <button
@@ -795,20 +835,21 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                               setSelectedPlayerId(tp.playerId);
                               setGameTab("players");
                             }}
-                            className="rounded-2xl border border-slate-800 bg-slate-950/75 p-4 text-left transition hover:border-orange-500/60"
+                            className={`rounded-2xl border bg-slate-950/75 p-4 text-left transition hover:border-orange-500/60 ${stake.borderClass}`}
                           >
-                            <div className="flex items-center justify-between text-[10px]">
+                            <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
                               <span className="font-bold text-orange-300">
                                 #{idx + 1} • {tp.teamAbbr} ({tp.pos})
                               </span>
-                              <span className="font-bold text-emerald-400">
-                                Güven: {pr.confidence}/100
+                              <span className={`rounded-full border px-2 py-0.5 font-extrabold ${stake.badgeClass}`}>
+                                {stake.label}
                               </span>
                             </div>
-                            <div className="mt-1 flex items-baseline justify-between gap-2">
+                            <div className="mt-1.5 flex items-baseline justify-between gap-2">
                               <span className="text-sm font-extrabold text-white">{tp.playerName}</span>
-                              <span className="text-sm font-black text-emerald-400">
-                                %{pr.bestProb.toFixed(1)}
+                              <span className="text-xs font-bold text-slate-300">
+                                Güven <strong className="text-emerald-400">{pr.confidence}</strong> •{" "}
+                                <strong className="text-emerald-400">%{pr.bestProb.toFixed(1)}</strong>
                               </span>
                             </div>
                             <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
@@ -820,7 +861,11 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                               </span>
                             </div>
 
-                            <div className="mt-2 flex flex-wrap gap-x-3 text-[11px] text-slate-400">
+                            <div className="mt-1.5 text-[10px] font-medium text-slate-300">
+                              {stake.note}
+                            </div>
+
+                            <div className="mt-1.5 flex flex-wrap gap-x-3 text-[11px] text-slate-400">
                               <span>Proj: <strong className="text-white">{pr.projected}</strong></span>
                               <span>Son 5: <strong className="text-emerald-400">{pr.hits.l5.hit}/{pr.hits.l5.total}</strong></span>
                               <span>Son 10: <strong className="text-slate-200">{pr.hits.l10.hit}/{pr.hits.l10.total}</strong></span>
@@ -838,8 +883,10 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                         );
                       })}
                   </div>
+                  )}
                 </div>
-              )}
+                );
+              })()}
 
               {gameTab === "players" && (
                 <div className="space-y-4">
@@ -1030,7 +1077,28 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                   </div>
                 </div>
 
-                <div className="mt-3 flex flex-wrap gap-1.5">
+                <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setDailyOnlyHigh((v) => !v)}
+                    className={`rounded-full border px-3 py-1 text-xs font-extrabold transition ${
+                      dailyOnlyHigh
+                        ? "border-emerald-400 bg-emerald-500 text-slate-950"
+                        : "border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
+                    }`}
+                  >
+                    ★ Sadece Yüksek Kasa (%3-5) (
+                    {(daily?.allPicks ?? []).filter(
+                      (x) =>
+                        evalBasketStakeTier({
+                          league,
+                          prop: x.prop,
+                          blowoutRisk: x.blowoutRisk,
+                          isB2B: x.isB2B,
+                        }).tier === "high"
+                    ).length}
+                    )
+                  </button>
                   {(
                     [
                       { id: "all", label: "Tümü" },
@@ -1072,39 +1140,72 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                 <div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-8 text-center text-sm text-slate-400">
                   Yaklaşan {leagueTitle} maçları yüklendiğinde günün en güçlü oyuncu kuponu burada görünecek. Soldan herhangi bir maça da tıklayabilirsin.
                 </div>
-              ) : (
+              ) : (() => {
+                const displayItems = dailyOnlyHigh
+                  ? daily.allPicks.filter(
+                      (x) =>
+                        evalBasketStakeTier({
+                          league,
+                          prop: x.prop,
+                          blowoutRisk: x.blowoutRisk,
+                          isB2B: x.isB2B,
+                        }).tier === "high"
+                    )
+                  : daily.coupon.legs;
+
+                return (
                 <>
-                  <div className="rounded-2xl border border-orange-500/40 bg-slate-900/80 p-5">
-                    <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                  <div className={`rounded-2xl border bg-slate-900/80 p-5 ${dailyOnlyHigh ? "border-emerald-500/45" : "border-orange-500/40"}`}>
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
                       <div className="flex items-center gap-2">
-                        <Sparkles className="h-4 w-4 text-orange-400" />
+                        <Sparkles className={`h-4 w-4 ${dailyOnlyHigh ? "text-emerald-400" : "text-orange-400"}`} />
                         <h3 className="text-sm font-extrabold text-white">
-                          Önerilen 4&apos;lü {leagueTitle} Oyuncu Kuponu
+                          {dailyOnlyHigh
+                            ? `Yüksek Kasa Tekli / 2'li ${leagueTitle} Tercihleri (%3-5 Kasa)`
+                            : `Önerilen 4'lü ${leagueTitle} Oyuncu Kuponu`}
                         </h3>
                         <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300">
                           {daily.scannedGames} maç tarandı
                         </span>
                       </div>
-                      <div className="rounded-xl border border-orange-500/40 bg-orange-500/15 px-3 py-1 text-center">
-                        <div className="text-[9px] text-orange-300">Toplam Oran</div>
-                        <div className="text-base font-black text-orange-400">
-                          {daily.coupon.totalOdds.toFixed(2)}
+                      {!dailyOnlyHigh && (
+                        <div className="rounded-xl border border-orange-500/40 bg-orange-500/15 px-3 py-1 text-center">
+                          <div className="text-[9px] text-orange-300">Toplam Oran</div>
+                          <div className="text-base font-black text-orange-400">
+                            {daily.coupon.totalOdds.toFixed(2)}
+                          </div>
                         </div>
-                      </div>
+                      )}
                     </div>
 
+                    {displayItems.length === 0 ? (
+                      <div className="py-8 text-center text-xs text-slate-400">
+                        Şu an tüm 4 yüksek kasa kuralını (Güven {isEuro ? "72+" : "75+"}, Son 5 ≥ 4/5, Benzer ≥ %65, Fark/B2B risksiz) aynı anda geçen tercih bulunmuyor. Standart tercihler için filtreyi kapatabilirsin.
+                      </div>
+                    ) : (
                     <div className="mt-3 space-y-2.5">
-                      {daily.coupon.legs.map((item, i) => {
+                      {displayItems.map((item, i) => {
                         const pr = item.prop;
+                        const stake = evalBasketStakeTier({
+                          league,
+                          prop: pr,
+                          blowoutRisk: item.blowoutRisk,
+                          isB2B: item.isB2B,
+                        });
                         return (
                           <div
                             key={`${item.gameId}-${item.playerId}-${pr.stat}`}
-                            className="flex flex-col gap-2 rounded-xl border border-slate-800 bg-slate-950/75 p-3.5 sm:flex-row sm:items-center sm:justify-between"
+                            className={`flex flex-col gap-2 rounded-xl border bg-slate-950/75 p-3.5 sm:flex-row sm:items-center sm:justify-between ${stake.borderClass}`}
                           >
                             <div className="flex-1 min-w-0">
-                              <div className="text-[10px] text-slate-400">
-                                <strong className="text-orange-400">#{i + 1}</strong> • {item.matchLabel} •{" "}
-                                {item.teamAbbr} ({item.pos})
+                              <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-400">
+                                <span>
+                                  <strong className="text-orange-400">#{i + 1}</strong> • {item.matchLabel} •{" "}
+                                  {item.teamAbbr} ({item.pos})
+                                </span>
+                                <span className={`rounded-full border px-2 py-0.5 font-extrabold ${stake.badgeClass}`}>
+                                  {stake.label}
+                                </span>
                               </div>
                               <div className="mt-0.5 text-sm font-extrabold text-white">
                                 {item.playerName}
@@ -1130,6 +1231,7 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                                   </span>
                                 )}
                               </div>
+                              <div className="mt-1 text-[10px] text-slate-400">{stake.note}</div>
                             </div>
                             <div className="flex items-center justify-between gap-3 sm:justify-end">
                               <div className="text-right">
@@ -1153,9 +1255,11 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                         );
                       })}
                     </div>
+                    )}
                   </div>
                 </>
-              )}
+                );
+              })()}
             </div>
           )}
         </section>

@@ -14,6 +14,8 @@ export interface NbaDailyPick {
   playerName: string;
   teamAbbr: string;
   pos: NbaPosGroup;
+  blowoutRisk: "Düşük" | "Orta" | "Yüksek";
+  isB2B: boolean;
   prop: NbaPropEvaluation;
 }
 
@@ -49,6 +51,10 @@ export async function GET(req: NextRequest) {
       for (const tp of analysis.topPicks) {
         if (statFilter !== "all" && tp.prop.stat !== statFilter) continue;
         if (withOdds && !tp.prop.isRealLine) continue;
+        const isB2B =
+          tp.teamAbbr === analysis.home.abbr
+            ? analysis.home.isBackToBack
+            : analysis.away.isBackToBack;
         picks.push({
           gameId: gm.id,
           date: gm.date,
@@ -57,6 +63,8 @@ export async function GET(req: NextRequest) {
           playerName: tp.playerName,
           teamAbbr: tp.teamAbbr,
           pos: tp.pos,
+          blowoutRisk: analysis.game.blowoutRisk,
+          isB2B,
           prop: tp.prop,
         });
       }

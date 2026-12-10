@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from "react";
 import { evaluateCountLine, evaluateOutcome, fmtLine } from "@/lib/football/markets";
+import { evalFootballStakeTier } from "@/lib/stakeTier";
 import {
   AnalysisResult,
   CountFamily,
@@ -32,21 +33,28 @@ function confLabel(c: number) {
 }
 
 function PickCard({ pick, rank }: { pick: EvaluatedPick; rank?: number }) {
+  const stake = evalFootballStakeTier(pick);
   return (
-    <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
-      <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-slate-400">
-        <span>
+    <div className={`rounded-xl border bg-slate-950/70 p-3 ${stake.borderClass}`}>
+      <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] tracking-wider text-slate-400">
+        <span className="uppercase">
           {rank !== undefined && <strong className="mr-1 text-slate-300">#{rank}</strong>}
           {pick.group}
         </span>
-        <span className={`font-bold ${confColor(pick.confidence)}`}>
-          {confLabel(pick.confidence)} • {pick.confidence}
-        </span>
+        <div className="flex items-center gap-1.5">
+          <span className={`rounded-full border px-2 py-0.5 text-[9px] font-extrabold ${stake.badgeClass}`}>
+            {stake.shortLabel}
+          </span>
+          <span className={`font-bold ${confColor(pick.confidence)}`}>
+            {confLabel(pick.confidence)} • {pick.confidence}
+          </span>
+        </div>
       </div>
       <div className="mt-1 flex items-baseline justify-between gap-2">
         <span className="text-sm font-bold text-white">{pick.label}</span>
         <span className="text-base font-extrabold text-emerald-400">%{pick.probability.toFixed(1)}</span>
       </div>
+      <div className="mt-1 text-[10px] text-slate-300">{stake.note}</div>
       <div className="mt-1 flex flex-wrap gap-x-3 text-[11px] text-slate-400">
         {pick.hitTotal > 0 && (
           <span>
@@ -465,6 +473,7 @@ export default function AnalysisView({
   const [tab, setTab] = useState<Tab>("picks");
   const [group, setGroup] = useState<MarketGroup>("Şut");
   const [periodFilter, setPeriodFilter] = useState<"both" | "ft" | "ht">("both");
+  const [onlyHighStake, setOnlyHighStake] = useState(false);
   const ex = result.expected;
 
   const outcomesByGroup = useMemo(() => {
@@ -625,26 +634,49 @@ export default function AnalysisView({
         })}
       </div>
 
-      {tab === "picks" && (
+      {tab === "picks" && (() => {
+        const highCount = result.topPicks.filter((p) => evalFootballStakeTier(p).tier === "high").length;
+        const shownTop = onlyHighStake
+          ? result.topPicks.filter((p) => evalFootballStakeTier(p).tier === "high")
+          : result.topPicks;
+        return (
         <div className="space-y-4">
           <BetChecker families={result.families} />
           <div>
-            <h3 className="mb-2 text-sm font-bold text-white">Tüm pazarlar arasından en güvenilir seçimler</h3>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-white">Tüm pazarlar arasından en güvenilir seçimler</h3>
+              <button
+                type="button"
+                onClick={() => setOnlyHighStake((v) => !v)}
+                className={`rounded-full border px-3 py-1 text-xs font-extrabold transition ${
+                  onlyHighStake
+                    ? "border-emerald-400 bg-emerald-500 text-slate-950"
+                    : "border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
+                }`}
+              >
+                ★ Sadece Yüksek Kasa (%3-5) ({highCount})
+              </button>
+            </div>
             <p className="mb-3 text-[11px] text-slate-400">
               Güven puanı; oyun tarzı benzerliği, taktiksel reaksiyonlar (ofsayt tuzağı, pres/faul baskısı), eksik oyuncular ve benzer maçlardaki gerçek tutma oranı birleştirilerek hesaplanır.
             </p>
-            {result.topPicks.length === 0 ? (
-              <p className="text-xs text-slate-500">Yeterli güvenilirlikte bahis bulunamadı.</p>
+            {shownTop.length === 0 ? (
+              <p className="text-xs text-slate-500">
+                {onlyHighStake
+                  ? "Bu maçta 72+ güven ve tüm yüksek kasa kurallarını geçen tercih yok. Standart tercihler için filtreyi kapatabilirsin."
+                  : "Yeterli güvenilirlikte bahis bulunamadı."}
+              </p>
             ) : (
               <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-                {result.topPicks.map((p, i) => (
+                {shownTop.map((p, i) => (
                   <PickCard key={p.key} pick={p} rank={i + 1} />
                 ))}
               </div>
             )}
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {tab === "markets" && (
         <div className="space-y-4">
