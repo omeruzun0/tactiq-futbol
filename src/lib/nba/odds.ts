@@ -74,7 +74,7 @@ const MARKET_MAP: Record<string, NbaStatKey> = {
   player_rebounds_assists: "ra",
 };
 
-const PREFERRED_BOOKS = ["draftkings", "fanduel", "betmgm", "caesars", "betrivers"];
+const PREFERRED_BOOKS = ["onexbet", "draftkings", "fanduel", "betmgm"];
 
 /**
  * The Odds API üzerinden bir NBA maçı için gerçek oyuncu Sayı, Ribaund, Asist
@@ -108,7 +108,7 @@ export async function fetchNbaPlayerProps(
 
     const qs = new URLSearchParams({
       apiKey,
-      regions: "us",
+      bookmakers: PREFERRED_BOOKS.join(","),
       markets: Object.keys(MARKET_MAP).join(","),
       oddsFormat: "decimal",
     });
