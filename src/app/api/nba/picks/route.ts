@@ -52,6 +52,7 @@ export async function GET(req: NextRequest) {
   const statFilter = (sp.get("stat") || "all") as "all" | NbaStatKey;
   const dirFilter = (sp.get("dir") || "all") as "all" | "over" | "under";
   const withOdds = sp.get("withOdds") === "1";
+  const force = sp.get("force") === "1";
 
   const store = loadNbaStore(league);
   const now = Date.now();
@@ -77,17 +78,21 @@ export async function GET(req: NextRequest) {
   let realOddsGames = 0;
   let oddsError: string | null = null;
   let remainingCredits: number | null = null;
-  let oddsAttempts = 0;
+  let fetchedAt: number | null = null;
+  let forcedOnce = false;
 
   for (const gm of upcoming) {
     try {
-      // Kredi tasarrufu: canlı barem taramasında yalnızca sıradaki en yakın 6 maç çekilir ve hata varsa durulur
-      const shouldFetchOdds: boolean = withOdds && !oddsError && oddsAttempts < 6;
-      if (shouldFetchOdds) oddsAttempts++;
+      // OddsPapi 12 saatlik toplu havuz tek 1 istekle tüm NBA + EuroLeague maçlarını çektiği için
+      // 12 maçın tamamı ekstra kredi harcamadan 1xBet canlı baremleriyle taranır.
+      const shouldFetchOdds: boolean = withOdds && !oddsError;
+      const doForce = force && !forcedOnce;
+      if (doForce) forcedOnce = true;
       const propsData: Awaited<ReturnType<typeof fetchNbaPlayerProps>> =
-        await fetchNbaPlayerProps(gm.home.name, gm.away.name, shouldFetchOdds, league);
+        await fetchNbaPlayerProps(gm.home.name, gm.away.name, shouldFetchOdds, league, doForce);
       if (propsData.error && !oddsError) oddsError = propsData.error;
       if (propsData.remainingCredits !== undefined) remainingCredits = propsData.remainingCredits;
+      if (propsData.fetchedAt && !fetchedAt) fetchedAt = propsData.fetchedAt;
       if (propsData.byPlayer.size > 0) realOddsGames++;
 
       const summary = summaries.get(gm.id);
@@ -139,7 +144,7 @@ export async function GET(req: NextRequest) {
   // Canlı barem açılamadıysa (kota doldu veya maçlar henüz açılmadı) boş ekran göstermek yerine tahmini baremlerle devam et
   const usedFallback = withOdds && picks.length === 0 && fallbackPicks.length > 0;
   if (usedFallback && !oddsError) {
-    oddsError = "Bu maçların canlı oyuncu baremleri ABD bürolarında (DraftKings/FanDuel) henüz açılmamış — tahmini piyasa baremleri gösteriliyor.";
+    oddsError = "Bu maçların canlı oyuncu baremleri 1xBet / Melbet bülteninde henüz açılmamış — tahmini piyasa baremleri gösteriliyor.";
   }
   const activeList = usedFallback ? fallbackPicks : picks;
   activeList.sort((a, b) => b.prop.confidence - a.prop.confidence);
@@ -178,10 +183,11 @@ export async function GET(req: NextRequest) {
     usedFallback,
     oddsError,
     remainingCredits,
+    fetchedAt,
     coupon: {
       legs: couponLegs,
       totalOdds: Math.round(totalOdds * 100) / 100,
     },
-    allPicks: activeList.slice(0, 28),
+    allPicks: activeList.slice(0, 120),
   });
 }

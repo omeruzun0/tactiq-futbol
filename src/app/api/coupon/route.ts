@@ -3,6 +3,7 @@ import { analyzeMatch } from "@/lib/football/analyze";
 import { getDataset } from "@/lib/football/dataset";
 import { rankTopPicks } from "@/lib/football/markets";
 import { fetchFixtureOdds } from "@/lib/football/odds";
+import { clearSoccerOddsPapiCache, getOddsPapiBatchMeta } from "@/lib/oddspapi";
 import { UPCOMING, loadStore } from "@/lib/football/store";
 import { EvaluatedPick, MatchOdds } from "@/lib/football/types";
 
@@ -36,6 +37,7 @@ export async function GET(req: NextRequest) {
   const dir = (sp.get("dir") || "all") as "all" | "over" | "under";
   const onlyTactical = sp.get("tactical") === "1";
   const bookie = sp.get("bookie") === "iddaa" ? "iddaa" : "international";
+  const force = sp.get("force") === "1";
 
   const store = loadStore();
   const ds = getDataset();
@@ -56,14 +58,15 @@ export async function GET(req: NextRequest) {
     .sort((a, b) => a.ts - b.ts)
     .slice(0, 32);
 
-  // Paralel (6'lı) olarak gerçek bahis oranlarını çek
+  // Paralel (6'lı) olarak gerçek 1xBet bahis oranlarını çek (12 saatlik toplu lig havuzu = en fazla 1-2 istek!)
+  if (force) clearSoccerOddsPapiCache();
   const oddsMap = new Map<number, MatchOdds | null>();
   let idx = 0;
   await Promise.all(
     Array.from({ length: Math.min(6, upcoming.length) }, async () => {
       while (idx < upcoming.length) {
         const fx = upcoming[idx++];
-        const o = await fetchFixtureOdds(fx.leagueId, fx.id, fx.home.name, fx.away.name);
+        const o = await fetchFixtureOdds(fx.leagueId, fx.id, fx.home.name, fx.away.name, true, false);
         oddsMap.set(fx.id, o);
       }
     })
@@ -172,6 +175,7 @@ export async function GET(req: NextRequest) {
     mode,
     group,
     bookie,
+    fetchedAt: getOddsPapiBatchMeta().soccerFetchedAt,
     scannedCount: upcoming.length,
     matchedCount: scanned.length,
     coupon: {

@@ -31,6 +31,7 @@ interface CouponResponse {
   days: number;
   minOdds: number;
   mode: string;
+  fetchedAt?: number | null;
   scannedCount: number;
   matchedCount: number;
   coupon: {
@@ -40,6 +41,33 @@ interface CouponResponse {
     combinedProb: number;
   };
   allScanned: ScannedMatchPick[];
+}
+
+const COUPON_CACHE_12H_MS = 12 * 60 * 60 * 1000;
+
+function readCouponCache(key: string): { savedAt: number; data: CouponResponse } | null {
+  try {
+    if (typeof window === "undefined") return null;
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { savedAt: number; data: CouponResponse };
+    if (!parsed?.savedAt || Date.now() - parsed.savedAt > COUPON_CACHE_12H_MS) {
+      window.localStorage.removeItem(key);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeCouponCache(key: string, data: CouponResponse, savedAt = Date.now()) {
+  try {
+    if (typeof window === "undefined") return;
+    window.localStorage.setItem(key, JSON.stringify({ savedAt, data }));
+  } catch {
+    // localStorage doluysa sessizce yoksay
+  }
 }
 
 export default function CouponScanner({
@@ -57,11 +85,22 @@ export default function CouponScanner({
   const [dir, setDir] = useState<"all" | "over" | "under">("all");
   const [onlyTactical, setOnlyTactical] = useState<boolean>(false);
   const [data, setData] = useState<CouponResponse | null>(null);
+  const [savedAt, setSavedAt] = useState<number | null>(null);
   const [onlyHighStake, setOnlyHighStake] = useState(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
-  const scan = useCallback(async () => {
+  const scan = useCallback(async (force = false) => {
+    const cacheKey = `tactiq_football_coupon_v1:${days}:${minOdds}:${legs}:${mode}:${group}:${dir}:${onlyTactical ? 1 : 0}:${bookie}`;
+    if (!force) {
+      const cached = readCouponCache(cacheKey);
+      if (cached && cached.data) {
+        setData(cached.data);
+        setSavedAt(cached.savedAt);
+        setLoading(false);
+        return;
+      }
+    }
     setLoading(true);
     setError(null);
     try {
@@ -75,10 +114,14 @@ export default function CouponScanner({
         tactical: onlyTactical ? "1" : "0",
         bookie,
       });
+      if (force) qs.set("force", "1");
       const r = await fetch(`/api/coupon?${qs}`);
-      const d = await r.json();
+      const d = (await r.json()) as CouponResponse & { error?: string };
       if (!r.ok) throw new Error(d.error || "Tarama başarısız");
       setData(d);
+      const ts = d.fetchedAt || Date.now();
+      setSavedAt(ts);
+      writeCouponCache(cacheKey, d, ts);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -87,7 +130,7 @@ export default function CouponScanner({
   }, [days, minOdds, legs, mode, group, dir, onlyTactical, bookie]);
 
   useEffect(() => {
-    scan();
+    scan(false);
   }, [scan]);
 
   return (
@@ -101,17 +144,23 @@ export default function CouponScanner({
               Günün En Güvenilir Kuponu & Otomatik Maç Tarayıcı
             </h2>
             <p className="mt-0.5 text-xs text-slate-400">
-              Yaklaşan tüm maçları tarar, gerçek piyasa barem/oranlarını çeker ve seçtiğin minimum oranın üstündeki en güvenilir tercihleri çıkarır.
+              Yaklaşan tüm maçları tarar, canlı 1xBet barem/oranlarını 12 saatlik toplu havuzla çeker ve en güvenilir tercihleri çıkarır.
+              {savedAt && (
+                <span className="ml-2 inline-flex items-center rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                  1xBet 12s Önbellek • {new Date(savedAt).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" })}
+                </span>
+              )}
             </p>
           </div>
           <button
             type="button"
-            onClick={scan}
+            onClick={() => scan(true)}
             disabled={loading}
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+            title="12 saat beklemeden 1xBet canlı oranlarını şimdi yeniler"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-            Yeniden Tara
+            Şimdi Yenile
           </button>
         </div>
 

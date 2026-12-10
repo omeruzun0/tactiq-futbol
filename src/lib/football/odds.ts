@@ -169,16 +169,17 @@ export async function fetchFixtureOdds(
   fixtureId: number,
   homeName?: string,
   awayName?: string,
-  allowOddsPapi = false
+  allowOddsPapi = false,
+  forceOddsPapi = false
 ): Promise<MatchOdds | null> {
   const lg = leagueById(leagueId);
   if (!lg) return null;
 
-  // 0) OddsPapi (Doğrudan 1xBet / Melbet: MS, KG, Goller, Kornerler, Kartlar) — tek maç analizinde
+  // 0) OddsPapi (Doğrudan 1xBet / Melbet: MS, KG, Goller, Kornerler, Kartlar — 12 saatlik toplu lig havuzu)
   const cfg = loadConfig();
   const hasOddsPapi = Boolean(cfg.oddsPapiKey || process.env.ODDSPAPI_API_KEY);
   if (allowOddsPapi && hasOddsPapi && homeName && awayName) {
-    const opOdds = await fetchOddsPapiFootballOdds(leagueId, homeName, awayName);
+    const opOdds = await fetchOddsPapiFootballOdds(leagueId, homeName, awayName, forceOddsPapi);
     if (opOdds) return opOdds;
   }
 

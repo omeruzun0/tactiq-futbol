@@ -19,6 +19,7 @@ export interface NbaGamePropsResult {
   /** key: normalized player name -> stat -> NbaPropLine */
   byPlayer: Map<string, Partial<Record<NbaStatKey, NbaPropLine>>>;
   remainingCredits?: number;
+  fetchedAt?: number;
   error?: string;
 }
 
@@ -85,12 +86,13 @@ export async function fetchNbaPlayerProps(
   homeName: string,
   awayName: string,
   allowNetwork = true,
-  league: BasketLeague = "nba"
+  league: BasketLeague = "nba",
+  force = false
 ): Promise<NbaGamePropsResult> {
-  // 1. TEK KAYNAK: OddsPapi (Doğrudan 1xBet / Melbet canlı NBA + EuroLeague oyuncu baremleri)
+  // 1. TEK KAYNAK: OddsPapi (Doğrudan 1xBet / Melbet canlı NBA + EuroLeague oyuncu baremleri — 12 saatlik toplu havuz)
   const cfg = loadConfig();
   if (cfg.oddsPapiKey || process.env.ODDSPAPI_API_KEY) {
-    return fetchOddsPapiBasketProps(league, homeName, awayName, allowNetwork);
+    return fetchOddsPapiBasketProps(league, homeName, awayName, allowNetwork, force);
   }
   if (league === "euroleague") {
     return {

@@ -23,10 +23,11 @@ export async function GET(req: NextRequest) {
 
   try {
     const allowOddsFetch = sp.get("fetchOdds") === "1";
+    const force = sp.get("force") === "1";
 
     const [summary, propsData] = await Promise.all([
       league === "nba" ? fetchNbaGameSummary(gm).catch(() => null) : Promise.resolve(null),
-      fetchNbaPlayerProps(gm.home.name, gm.away.name, allowOddsFetch, league),
+      fetchNbaPlayerProps(gm.home.name, gm.away.name, allowOddsFetch, league, force),
     ]);
 
     const missingParam = sp.get("missing");

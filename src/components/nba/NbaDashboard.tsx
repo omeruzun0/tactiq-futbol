@@ -68,8 +68,41 @@ interface NbaPicksResponse {
   usedFallback?: boolean;
   oddsError?: string | null;
   remainingCredits?: number | null;
+  fetchedAt?: number | null;
   coupon: { legs: NbaDailyPick[]; totalOdds: number };
   allPicks: NbaDailyPick[];
+}
+
+const CACHE_12H_MS = 12 * 60 * 60 * 1000;
+
+function readBrowserCache<T>(key: string): { savedAt: number; data: T } | null {
+  try {
+    if (typeof window === "undefined") return null;
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { savedAt: number; data: T };
+    if (!parsed?.savedAt || Date.now() - parsed.savedAt > CACHE_12H_MS) {
+      window.localStorage.removeItem(key);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeBrowserCache<T>(key: string, data: T, savedAt = Date.now()) {
+  try {
+    if (typeof window === "undefined") return;
+    window.localStorage.setItem(key, JSON.stringify({ savedAt, data }));
+  } catch {
+    // localStorage doluysa sessizce yoksay
+  }
+}
+
+function fmtUpdatedTime(ts: number | null | undefined): string {
+  if (!ts) return "";
+  return new Date(ts).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
 }
 
 function fmtLine(n: number) {
@@ -419,6 +452,7 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
 
   // Günün Oyuncu Kuponu & Tarayıcı
   const [daily, setDaily] = useState<NbaPicksResponse | null>(null);
+  const [dailySavedAt, setDailySavedAt] = useState<number | null>(null);
   const [loadingDaily, setLoadingDaily] = useState(false);
   const [dailyStat, setDailyStat] = useState<"all" | NbaStatKey>("all");
   const [dailyDir, setDailyDir] = useState<"all" | "over" | "under">("all");
@@ -438,14 +472,36 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
   }, [league, isEuro]);
 
   const loadDaily = useCallback(
-    async (stat: "all" | NbaStatKey, withOdds = false, dir: "all" | "over" | "under" = "all") => {
+    async (withOdds = true, force = false) => {
+      const cacheKey = `tactiq_basket_live_v2:${league}`;
+      if (withOdds && !force) {
+        const cached = readBrowserCache<NbaPicksResponse>(cacheKey);
+        if (cached && cached.data.allPicks?.length > 0) {
+          setDaily(cached.data);
+          setDailySavedAt(cached.savedAt);
+          return;
+        }
+      }
       setLoadingDaily(true);
       try {
-        const r = await fetch(
-          `/api/nba/picks?league=${league}&days=${isEuro ? 7 : 2}&stat=${stat}&dir=${dir}&withOdds=${withOdds ? "1" : "0"}`
-        );
+        const qs = new URLSearchParams({
+          league,
+          days: String(isEuro ? 7 : 2),
+          stat: "all",
+          dir: "all",
+          withOdds: withOdds ? "1" : "0",
+        });
+        if (force) qs.set("force", "1");
+        const r = await fetch(`/api/nba/picks?${qs}`);
         const d = (await r.json()) as NbaPicksResponse;
         setDaily(d);
+        if (withOdds && d.allPicks?.length > 0 && !d.oddsError) {
+          const ts = d.fetchedAt || Date.now();
+          setDailySavedAt(ts);
+          writeBrowserCache(cacheKey, d, ts);
+        } else if (!withOdds) {
+          setDailySavedAt(null);
+        }
       } finally {
         setLoadingDaily(false);
       }
@@ -459,9 +515,11 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
     setSelectedPlayerId(null);
     setStatFilter("all");
     setDailyStat("all");
+    setDailyDir("all");
     loadStatus();
     loadCatalog();
-    loadDaily("all", false);
+    // Siteye girince 12 saatlik 1xBet canlı önbelleği otomatik yükle (eskiyse 1 tek istekte günceller)
+    loadDaily(true, false);
   }, [league, loadStatus, loadCatalog, loadDaily]);
 
   const running = status?.sync.running;
@@ -470,22 +528,39 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
     const t = setInterval(async () => {
       const s = await loadStatus();
       loadCatalog();
-      if (!s.sync.running) loadDaily(dailyStat, false);
+      if (!s.sync.running) loadDaily(true, false);
     }, 2500);
     return () => clearInterval(t);
-  }, [running, loadStatus, loadCatalog, loadDaily, dailyStat]);
+  }, [running, loadStatus, loadCatalog, loadDaily]);
 
-  const openGame = async (gameId: number, fetchOdds = false, missingIds?: number[]) => {
+  const openGame = async (gameId: number, fetchOdds = false, missingIds?: number[], force = false) => {
     setSelectedGameId(gameId);
+    const gCacheKey = `tactiq_basket_game_v2:${league}:${gameId}`;
+    if (!fetchOdds && !force && missingIds === undefined) {
+      const cached = readBrowserCache<
+        NbaGameAnalysis & { remainingCredits?: number | null; oddsError?: string | null }
+      >(gCacheKey);
+      if (cached && cached.data.hasRealProps) {
+        setAnalysis(cached.data);
+        if (cached.data.players?.length) {
+          setSelectedPlayerId(cached.data.players[0].id);
+        }
+        return;
+      }
+    }
     setLoadingGame(true);
     try {
       const qs = new URLSearchParams({ gameId: String(gameId), league });
       if (fetchOdds) qs.set("fetchOdds", "1");
+      if (force) qs.set("force", "1");
       if (missingIds !== undefined) qs.set("missing", missingIds.join(","));
       const r = await fetch(`/api/nba/game?${qs}`);
       const d = await r.json();
       if (r.ok) {
         setAnalysis(d);
+        if (d.hasRealProps && missingIds === undefined) {
+          writeBrowserCache(gCacheKey, d);
+        }
         if (d.players?.length) {
           setSelectedPlayerId((prev) =>
             d.players.some((p: NbaPlayerAnalysis) => p.id === prev) ? prev : d.players[0].id
@@ -1102,25 +1177,42 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
-                      onClick={() => loadDaily(dailyStat, false, dailyDir)}
+                      onClick={() => loadDaily(false, false)}
                       disabled={loadingDaily}
                       className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800"
                     >
                       <RefreshCw className={`h-3.5 w-3.5 ${loadingDaily ? "animate-spin" : ""}`} />
-                      Hızlı Tara
+                      Tahmini Tara (0 Kredi)
                     </button>
                     <button
                       type="button"
-                      onClick={() => loadDaily(dailyStat, true, dailyDir)}
+                      onClick={() => loadDaily(true, true)}
                       disabled={loadingDaily}
                       className="inline-flex items-center gap-1.5 rounded-xl bg-orange-500 px-3.5 py-2 text-xs font-extrabold text-slate-950 hover:bg-orange-400"
+                      title="12 saat beklemeden 1xBet canlı oranlarını şimdi yeniler (NBA+EuroLeague toplam 1 kredi)"
                     >
                       <DollarSign className="h-3.5 w-3.5" />
-                      Canlı 1xBet Baremleriyle Tara
+                      1xBet Şimdi Yenile
                     </button>
                   </div>
                 </div>
 
+                {(() => {
+                  const filteredPool = (daily?.allPicks ?? []).filter(
+                    (x) =>
+                      (dailyStat === "all" || x.prop.stat === dailyStat) &&
+                      (dailyDir === "all" || x.prop.bestSide === dailyDir)
+                  );
+                  const highCount = filteredPool.filter(
+                    (x) =>
+                      evalBasketStakeTier({
+                        league,
+                        prop: x.prop,
+                        blowoutRisk: x.blowoutRisk,
+                        isB2B: x.isB2B,
+                      }).tier === "high"
+                  ).length;
+                  return (
                 <div className="mt-3 flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
@@ -1131,17 +1223,7 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                         : "border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
                     }`}
                   >
-                    ★ Sadece Yüksek Kasa (%3-5) (
-                    {(daily?.allPicks ?? []).filter(
-                      (x) =>
-                        evalBasketStakeTier({
-                          league,
-                          prop: x.prop,
-                          blowoutRisk: x.blowoutRisk,
-                          isB2B: x.isB2B,
-                        }).tier === "high"
-                    ).length}
-                    )
+                    ★ Sadece Yüksek Kasa (%3-5) ({highCount})
                   </button>
                   {(
                     [
@@ -1159,10 +1241,7 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                     <button
                       key={f.id}
                       type="button"
-                      onClick={() => {
-                        setDailyStat(f.id);
-                        loadDaily(f.id, false, dailyDir);
-                      }}
+                      onClick={() => setDailyStat(f.id)}
                       className={`rounded-full px-3 py-1 text-xs font-semibold ${
                         dailyStat === f.id
                           ? "bg-orange-500 text-slate-950"
@@ -1183,10 +1262,7 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                       <button
                         key={d.id}
                         type="button"
-                        onClick={() => {
-                          setDailyDir(d.id);
-                          loadDaily(dailyStat, false, d.id);
-                        }}
+                        onClick={() => setDailyDir(d.id)}
                         className={`rounded-full px-2.5 py-0.5 font-semibold transition ${
                           dailyDir === d.id ? "bg-cyan-500 text-slate-950" : "text-slate-400 hover:text-white"
                         }`}
@@ -1196,16 +1272,23 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                     ))}
                   </div>
                 </div>
+                  );
+                })()}
+                {daily?.withOdds && !daily?.usedFallback && daily?.realOddsGames > 0 && (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2 text-[11px] text-emerald-300">
+                    <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-0.5 font-bold">
+                      1xBet Canlı • {daily.realOddsGames} maç
+                    </span>
+                    <span className="text-slate-400">
+                      {dailySavedAt ? `Güncellendi: ${fmtUpdatedTime(dailySavedAt)} • ` : ""}
+                      12 saat önbellekte (ekstra kredi harcamaz)
+                    </span>
+                  </div>
+                )}
                 {daily?.oddsError && (
                   <div className="mt-3 flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
                     <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
                     <span>{daily.oddsError}</span>
-                  </div>
-                )}
-                {daily?.remainingCredits !== undefined && daily?.remainingCredits !== null && (
-                  <div className="mt-2 text-[11px] text-emerald-300">
-                    Canlı oran bağlantısı aktif ({daily.realOddsGames} maç) • Kalan The Odds API kredisi:{" "}
-                    <strong>{daily.remainingCredits}</strong>
                   </div>
                 )}
               </div>
@@ -1215,13 +1298,43 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                   <Loader2 className="mr-2 h-5 w-5 animate-spin text-orange-400" />
                   {leagueTitle} maçları taranıyor...
                 </div>
-              ) : !daily || daily.coupon.legs.length === 0 ? (
+              ) : !daily || daily.allPicks.length === 0 ? (
                 <div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-8 text-center text-sm text-slate-400">
                   Yaklaşan {leagueTitle} maçları yüklendiğinde günün en güçlü oyuncu kuponu burada görünecek. Soldan herhangi bir maça da tıklayabilirsin.
                 </div>
               ) : (() => {
+                const filteredPool = daily.allPicks.filter(
+                  (x) =>
+                    (dailyStat === "all" || x.prop.stat === dailyStat) &&
+                    (dailyDir === "all" || x.prop.bestSide === dailyDir)
+                );
+
+                // Filtrelenen havuzdan 4'lü kuponu anlık oluştur (her maçtan #1 sağlıklı tercih)
+                const couponLegs: NbaDailyPick[] = [];
+                const seenGames = new Set<number>();
+                const seenPlayers = new Set<number>();
+                for (const p of filteredPool) {
+                  if (seenGames.has(p.gameId) || seenPlayers.has(p.playerId)) continue;
+                  seenGames.add(p.gameId);
+                  seenPlayers.add(p.playerId);
+                  couponLegs.push(p);
+                  if (couponLegs.length >= 4) break;
+                }
+                if (couponLegs.length < 4) {
+                  for (const p of filteredPool) {
+                    if (seenPlayers.has(p.playerId)) continue;
+                    seenPlayers.add(p.playerId);
+                    couponLegs.push(p);
+                    if (couponLegs.length >= 4) break;
+                  }
+                }
+                const couponTotalOdds =
+                  Math.round(
+                    couponLegs.reduce((acc, x) => acc * (x.prop.bestOdds ?? x.prop.fairOdds), 1) * 100
+                  ) / 100;
+
                 const displayItems = dailyOnlyHigh
-                  ? daily.allPicks.filter(
+                  ? filteredPool.filter(
                       (x) =>
                         evalBasketStakeTier({
                           league,
@@ -1230,7 +1343,7 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                           isB2B: x.isB2B,
                         }).tier === "high"
                     )
-                  : daily.coupon.legs;
+                  : couponLegs;
 
                 return (
                 <>
@@ -1247,11 +1360,11 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                           {daily.scannedGames} maç tarandı
                         </span>
                       </div>
-                      {!dailyOnlyHigh && (
+                      {!dailyOnlyHigh && couponLegs.length > 0 && (
                         <div className="rounded-xl border border-orange-500/40 bg-orange-500/15 px-3 py-1 text-center">
                           <div className="text-[9px] text-orange-300">Toplam Oran</div>
                           <div className="text-base font-black text-orange-400">
-                            {daily.coupon.totalOdds.toFixed(2)}
+                            {couponTotalOdds.toFixed(2)}
                           </div>
                         </div>
                       )}
