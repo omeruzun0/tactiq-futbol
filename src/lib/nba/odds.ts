@@ -87,13 +87,10 @@ export async function fetchNbaPlayerProps(
   allowNetwork = true,
   league: BasketLeague = "nba"
 ): Promise<NbaGamePropsResult> {
-  // 1. ÖNCELİK: OddsPapi (Doğrudan 1xBet / Melbet canlı NBA + EuroLeague oyuncu baremleri)
+  // 1. TEK KAYNAK: OddsPapi (Doğrudan 1xBet / Melbet canlı NBA + EuroLeague oyuncu baremleri)
   const cfg = loadConfig();
   if (cfg.oddsPapiKey || process.env.ODDSPAPI_API_KEY) {
-    const op = await fetchOddsPapiBasketProps(league, homeName, awayName, allowNetwork);
-    if (op.byPlayer.size > 0 || league === "euroleague" || op.error) {
-      return op;
-    }
+    return fetchOddsPapiBasketProps(league, homeName, awayName, allowNetwork);
   }
   if (league === "euroleague") {
     return {

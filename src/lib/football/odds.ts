@@ -176,13 +176,14 @@ export async function fetchFixtureOdds(
 
   // 0) OddsPapi (Doğrudan 1xBet / Melbet: MS, KG, Goller, Kornerler, Kartlar) — tek maç analizinde
   const cfg = loadConfig();
-  if (allowOddsPapi && (cfg.oddsPapiKey || process.env.ODDSPAPI_API_KEY) && homeName && awayName) {
+  const hasOddsPapi = Boolean(cfg.oddsPapiKey || process.env.ODDSPAPI_API_KEY);
+  if (allowOddsPapi && hasOddsPapi && homeName && awayName) {
     const opOdds = await fetchOddsPapiFootballOdds(leagueId, homeName, awayName);
     if (opOdds) return opOdds;
   }
 
-  // 1) The Odds API (1xBet / Melbet) yedek
-  if (cfg.oddsApiKey && lg.oddsApiKey && homeName && awayName) {
+  // 1) OddsPapi aktifse eski The Odds API anahtarına hiç gidilmez
+  if (!hasOddsPapi && cfg.oddsApiKey && lg.oddsApiKey && homeName && awayName) {
     const events = await fetchTheOddsApiLeague(lg.oddsApiKey, cfg.oddsApiKey);
     const matched = events.find(
       (ev) => teamsMatch(ev.home_team, homeName) && teamsMatch(ev.away_team, awayName)
