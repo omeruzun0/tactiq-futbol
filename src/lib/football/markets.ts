@@ -242,17 +242,11 @@ function isPlayableLine(
     return Math.abs(line - fam.mean) <= 1.05;
   }
 
-  // 1xBet / Melbet ana barem penceresi (yüksek hacimli şut/faul pazarlarında doğal standart sapmaya uygun aralık)
-  if (fam.key === "shots:total" || fam.key === "fouls:total") {
-    return Math.abs(line - fam.mean) <= 3.6;
+  // 1xBet / Melbet gerçek ana barem penceresi (ortalamadan uzak, sitelerde açılmayan hayalet baremleri engeller)
+  if (fam.key === "shots:total" || fam.key === "fouls:total" || fam.key === "corners:total") {
+    return Math.abs(line - fam.mean) <= 1.55;
   }
-  if (fam.key === "shots:home" || fam.key === "shots:away" || fam.key === "fouls:home" || fam.key === "fouls:away") {
-    return Math.abs(line - fam.mean) <= 2.6;
-  }
-  if (fam.key === "corners:total") {
-    return Math.abs(line - fam.mean) <= 2.2;
-  }
-  return Math.abs(line - fam.mean) <= 1.65;
+  return Math.abs(line - fam.mean) <= 1.05;
 }
 
 /** Seçili bahis sitesinin marjına göre beklenen piyasa oranı (İddaa ~%11, 1xBet/Melbet ~%4.5) */
