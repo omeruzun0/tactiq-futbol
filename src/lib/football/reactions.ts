@@ -331,9 +331,60 @@ export function computeReactionsAndPlayerImpact(
       target: "both",
       metric: "goals",
       multiplier: 0.94,
-      explanation: `Hem ${H.name} (rakibe şut %${hShA} dilim) hem ${A.name} (%${aShA}) ceza sahasını iyi kapatıyor. Düşük pozisyonlu, Gol Alt ve Şut Alt eğilimli maç profili.`,
+      explanation: `Hem ${H.name} (rakibe şut %${hShA} dilim) hem ${A.name} (%${aShA}) ceza sahasını iyi kapatıyor. Düşük pozisyonlu, Gol Alt eğilimli maç profili.`,
+    });
+    reactions.push({
+      id: "locked-defense-shots",
+      title: "Kilitli Savunma (Düşük Şut Hacmi)",
+      target: "both",
+      metric: "shots",
+      multiplier: 0.94,
+      explanation: `İki takım da rakibine çok az şut izni veriyor (%${hShA} ve %${aShA}). Toplam Şut Alt ve İsabetli Şut Alt senaryosu güçlü.`,
     });
   }
+
+  // 5b) TAKIM BAZLI ŞUT BOMBARDIMANI & ŞUT KİLİDİ ÇARPIŞMASI (Normal Şut + İsabetli Şut)
+  const checkShotMatchup = (
+    attacker: TeamInfo,
+    defender: TeamInfo,
+    attPct: typeof hp,
+    defPct: typeof hp,
+    side: "home" | "away"
+  ) => {
+    const attSh = attPct.shotsFor ?? 50;
+    const attPoss = attPct.possession ?? 50;
+    const defShA = defPct.shotsAgainst ?? 50;
+    const defPoss = defPct.possession ?? 50;
+    const bucket = side === "home" ? home : away;
+
+    if ((attSh >= 65 || (attSh >= 58 && attPoss >= 65)) && defShA >= 65) {
+      const sMult = attSh >= 72 && defShA >= 72 ? 1.1 : 1.07;
+      mult(bucket, "shots", sMult);
+      mult(bucket, "sot", 1 + (sMult - 1) * 0.85);
+      reactions.push({
+        id: `shot-bombardment-${side}`,
+        title: `${attacker.name} Şut Bombardmanı Çarpışması`,
+        target: side,
+        metric: "shots",
+        multiplier: sMult,
+        explanation: `${attacker.name} bu sahada yüksek şut hacmiyle oynuyor (%${attSh} dilim), ${defender.name} ise rakiplerine çok şut veriyor (%${defShA}). ${attacker.name} Şut Üst ve İsabetli Şut Üst potansiyeli yüksek.`,
+      });
+    } else if (attSh <= 38 && (defShA <= 35 || defPoss >= 68)) {
+      const sMult = 0.91;
+      mult(bucket, "shots", sMult);
+      mult(bucket, "sot", 0.92);
+      reactions.push({
+        id: `shot-wall-${side}`,
+        title: `${defender.name} Şut Kilidi (Düşük Şut Baskısı)`,
+        target: side,
+        metric: "shots",
+        multiplier: sMult,
+        explanation: `${attacker.name} şut üretiminde alt dilimde (%${attSh}) ve ${defender.name} rakibine şut vermeyen / topu vermeyen (%${defShA} şut izni, %${defPoss} topa sahip olma) bir ekip. ${attacker.name} Şut Alt senaryosu öne çıkıyor.`,
+      });
+    }
+  };
+  checkShotMatchup(H, A, hp, ap, "home");
+  checkShotMatchup(A, H, ap, hp, "away");
 
   // 6) AVRUPA KUPASI / 72 SAAT FİKSTÜR YORGUNLUĞU (NBA B2B'nin Futbol Karşılığı)
   if (matchTs) {
