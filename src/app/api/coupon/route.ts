@@ -34,6 +34,7 @@ export async function GET(req: NextRequest) {
   const mode = (sp.get("mode") || "all") as "all" | "real_odds" | "stats";
   const group = sp.get("group") || "all";
   const dir = (sp.get("dir") || "all") as "all" | "over" | "under";
+  const onlyTactical = sp.get("tactical") === "1";
   const bookie = sp.get("bookie") === "iddaa" ? "iddaa" : "international";
 
   const store = loadStore();
@@ -90,6 +91,8 @@ export async function GET(req: NextRequest) {
         bookie,
         group,
         dir,
+        reactions: analysis.reactions,
+        onlyTactical,
       });
 
       if (picks.length === 0) continue;

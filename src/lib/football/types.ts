@@ -138,6 +138,8 @@ export interface EvaluatedPick {
   bookOdds?: number;
   bookProvider?: string;
   valueEdge?: number;
+  reactionTag?: string;
+  reactionDelta?: number;
 }
 
 export interface RefereeInfo {

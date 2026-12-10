@@ -54,6 +54,15 @@ function PickCard({ pick, rank }: { pick: EvaluatedPick; rank?: number }) {
         <span className="text-sm font-bold text-white">{pick.label}</span>
         <span className="text-base font-extrabold text-emerald-400">%{pick.probability.toFixed(1)}</span>
       </div>
+      {pick.reactionTag && (
+        <div className="mt-1 inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+          <Zap className="h-3 w-3 text-amber-400" />
+          {pick.reactionTag}
+          {pick.reactionDelta && pick.reactionDelta > 0 && (
+            <span className="text-amber-300">(+{pick.reactionDelta} güven)</span>
+          )}
+        </div>
+      )}
       <div className="mt-1 text-[10px] text-slate-300">{stake.note}</div>
       <div className="mt-1 flex flex-wrap gap-x-3 text-[11px] text-slate-400">
         {pick.hitTotal > 0 && (

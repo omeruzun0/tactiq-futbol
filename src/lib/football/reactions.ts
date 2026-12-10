@@ -20,7 +20,8 @@ export function computeReactionsAndPlayerImpact(
   H: TeamInfo,
   A: TeamInfo,
   homePlayers: PlayerImpactProfile[],
-  awayPlayers: PlayerImpactProfile[]
+  awayPlayers: PlayerImpactProfile[],
+  refCtx?: { name: string; foulsFactor: number; yellowFactor: number }
 ): ReactionMultipliers {
   const hp = ds.profiles.get(H.id)?.pct ?? {};
   const ap = ds.profiles.get(A.id)?.pct ?? {};
@@ -117,7 +118,72 @@ export function computeReactionsAndPlayerImpact(
   checkCornerSiege(H, A, hp, ap, "home");
   checkCornerSiege(A, H, ap, hp, "away");
 
-  // 4) OYUNCU BAZLI EKSİK ETKİSİ (Kullanıcının "Eksik / Yedek" işaretlediği oyuncular)
+  // 4) AÇIK OYUN / GEÇİŞ HÜCUMU ÇARPIŞMASI (Yüksek Tempo → Gol, KG Var, Şut Üst)
+  const hShF = hp.shotsFor ?? 50;
+  const aShF = ap.shotsFor ?? 50;
+  const hShA = hp.shotsAgainst ?? 50;
+  const aShA = ap.shotsAgainst ?? 50;
+  const hDir = hp.directness ?? 50;
+  const aDir = ap.directness ?? 50;
+  if ((hShF >= 64 && aShF >= 64) || (hShA >= 65 && aShA >= 65) || (hDir >= 68 && aDir >= 68)) {
+    mult(home, "goals", 1.05);
+    mult(away, "goals", 1.05);
+    mult(home, "shots", 1.06);
+    mult(away, "shots", 1.06);
+    mult(home, "sot", 1.05);
+    mult(away, "sot", 1.05);
+    reactions.push({
+      id: "open-game-goals",
+      title: "Açık Oyun & Yüksek Tempo Çarpışması",
+      target: "both",
+      metric: "goals",
+      multiplier: 1.06,
+      explanation: `İki takım da yüksek şut/geçiş temposuyla oynuyor (${H.name} şut %${hShF}, ${A.name} şut %${aShF}). Karşılıklı pozisyon, Toplam Gol Üst ve KG Var ihtimali yükselir.`,
+    });
+    reactions.push({
+      id: "open-game-shots",
+      title: "Yüksek Şut Temposu Çarpışması",
+      target: "both",
+      metric: "shots",
+      multiplier: 1.06,
+      explanation: `İki açık oyun profilinin çarpışması toplam şut ve isabetli şut hacmini lig ortalamasının üstüne çeker.`,
+    });
+  }
+
+  // 5) KİLİTLİ SAVUNMA / KONTROLLÜ TEMPO ÇARPIŞMASI (Düşük Pozisyon → Gol/Şut Alt)
+  if (hShA <= 35 && aShA <= 35) {
+    mult(home, "goals", 0.94);
+    mult(away, "goals", 0.94);
+    mult(home, "shots", 0.94);
+    mult(away, "shots", 0.94);
+    reactions.push({
+      id: "locked-defense-goals",
+      title: "Kilitli Savunma & Kontrollü Tempo",
+      target: "both",
+      metric: "goals",
+      multiplier: 0.94,
+      explanation: `Hem ${H.name} (rakibe şut %${hShA} dilim) hem ${A.name} (%${aShA}) ceza sahasını iyi kapatıyor. Düşük pozisyonlu, Gol Alt ve Şut Alt eğilimli maç profili.`,
+    });
+  }
+
+  // 6) SERT HAKEM × SERT TAKIM ÇARPIŞMASI (Kart & Faul)
+  const hRough = Math.max(hp.foulsCommitted ?? 50, hp.press ?? 50);
+  const aRough = Math.max(ap.foulsCommitted ?? 50, ap.press ?? 50);
+  if (refCtx && (refCtx.yellowFactor >= 1.12 || refCtx.foulsFactor >= 1.10) && (hRough >= 62 || aRough >= 62)) {
+    const cMult = 1.08;
+    mult(home, "yellow", cMult);
+    mult(away, "yellow", cMult);
+    reactions.push({
+      id: "ref-card-clash",
+      title: `Sert Hakem (${refCtx.name}) × Sert Oyun`,
+      target: "both",
+      metric: "yellow",
+      multiplier: cMult,
+      explanation: `Hakem ${refCtx.name} kart/faul eşiği yüksek (kart x${refCtx.yellowFactor.toFixed(2)}, faul x${refCtx.foulsFactor.toFixed(2)}) ve takımların sertlik profili yüksek — Sarı Kart Üst potansiyeli artıyor.`,
+    });
+  }
+
+  // 7) OYUNCU BAZLI EKSİK ETKİSİ (Kullanıcının "Eksik / Yedek" işaretlediği oyuncular)
   const applyMissingPlayers = (
     team: TeamInfo,
     opp: TeamInfo,

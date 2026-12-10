@@ -258,14 +258,7 @@ export function analyzeMatch(homeId: number, awayId: number, opts: AnalyzeOption
   }
   const refereeName = opts.referee ?? fx?.referee;
 
-  // Oyuncu profilleri ve taktiksel reaksiyon çarpanları
-  const missingPlayerIds = opts.missingPlayerIds ?? [];
-  const missingSet = new Set(missingPlayerIds);
-  const homePlayers = buildTeamPlayers(H, missingSet);
-  const awayPlayers = buildTeamPlayers(A, missingSet);
-  const react = computeReactionsAndPlayerImpact(ds, H, A, homePlayers, awayPlayers);
-
-  // Hakem etkisi
+  // Hakem etkisi (taktiksel reaksiyonlara da girebilmesi için önce hesaplanır)
   let referee: RefereeInfo | undefined;
   let refFouls = 1;
   let refYellow = 1;
@@ -286,6 +279,20 @@ export function analyzeMatch(homeId: number, awayId: number, opts: AnalyzeOption
       referee = { name: refereeName, matches: r?.matches ?? 0, foulsFactor: 1, yellowFactor: 1 };
     }
   }
+
+  // Oyuncu profilleri ve taktiksel reaksiyon çarpanları
+  const missingPlayerIds = opts.missingPlayerIds ?? [];
+  const missingSet = new Set(missingPlayerIds);
+  const homePlayers = buildTeamPlayers(H, missingSet);
+  const awayPlayers = buildTeamPlayers(A, missingSet);
+  const react = computeReactionsAndPlayerImpact(
+    ds,
+    H,
+    A,
+    homePlayers,
+    awayPlayers,
+    referee && referee.matches >= 2 ? referee : undefined
+  );
 
   const families: CountFamily[] = [];
   const expected: AnalysisResult["expected"] = {};
@@ -779,6 +786,7 @@ export function analyzeMatch(homeId: number, awayId: number, opts: AnalyzeOption
       odds: opts.odds,
       minOdds: 1.40,
       bookie: opts.bookie ?? "international",
+      reactions: react.reactions,
     }),
     similar: { home: similarList(ds, H, A), away: similarList(ds, A, H) },
     profiles: { home: profileView(ds, H.id), away: profileView(ds, A.id) },

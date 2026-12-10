@@ -55,6 +55,7 @@ export default function CouponScanner({
   const [mode, setMode] = useState<"all" | "real_odds" | "stats">("all");
   const [group, setGroup] = useState<string>("all");
   const [dir, setDir] = useState<"all" | "over" | "under">("all");
+  const [onlyTactical, setOnlyTactical] = useState<boolean>(false);
   const [data, setData] = useState<CouponResponse | null>(null);
   const [onlyHighStake, setOnlyHighStake] = useState(false);
   const [loading, setLoading] = useState<boolean>(true);
@@ -71,6 +72,7 @@ export default function CouponScanner({
         mode,
         group,
         dir,
+        tactical: onlyTactical ? "1" : "0",
         bookie,
       });
       const r = await fetch(`/api/coupon?${qs}`);
@@ -82,7 +84,7 @@ export default function CouponScanner({
     } finally {
       setLoading(false);
     }
-  }, [days, minOdds, legs, mode, group, dir, bookie]);
+  }, [days, minOdds, legs, mode, group, dir, onlyTactical, bookie]);
 
   useEffect(() => {
     scan();
@@ -179,7 +181,18 @@ export default function CouponScanner({
         </div>
 
         {/* Hızlı Pazar Sekmeleri (Gol, KG, MS, Korner, Faul, Şut, Kart, Ofsayt) */}
-        <div className="mt-3 flex flex-wrap gap-1.5">
+        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setOnlyTactical((v) => !v)}
+            className={`rounded-full border px-3 py-1 text-xs font-extrabold transition ${
+              onlyTactical
+                ? "border-amber-400 bg-amber-500 text-slate-950"
+                : "border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20"
+            }`}
+          >
+            ⚡ Sadece Stil Çarpışması
+          </button>
           {(
             [
               { id: "all", label: "Tümü (Tüm Pazarlar)" },
@@ -323,6 +336,12 @@ export default function CouponScanner({
                         <span className="rounded-lg bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-xs font-extrabold text-emerald-300">
                           {p.label}
                         </span>
+                        {p.reactionTag && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                            ⚡ {p.reactionTag}
+                            {p.reactionDelta && p.reactionDelta > 0 ? ` (+${p.reactionDelta})` : ""}
+                          </span>
+                        )}
                         <span className="text-xs text-slate-300">
                           Olasılık: <strong className="text-white">%{p.probability.toFixed(1)}</strong>
                         </span>
@@ -441,6 +460,12 @@ export default function CouponScanner({
                       <span>Olasılık: %{p.probability.toFixed(1)}</span>
                       {p.hitTotal > 0 && <span>Benzer maç: {p.hitCount}/{p.hitTotal}</span>}
                     </div>
+                    {p.reactionTag && (
+                      <div className="mt-1 truncate text-[10px] font-bold text-amber-300">
+                        ⚡ {p.reactionTag}
+                        {p.reactionDelta && p.reactionDelta > 0 ? ` (+${p.reactionDelta} güven)` : ""}
+                      </div>
+                    )}
                   </button>
                 );
               })}

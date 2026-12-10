@@ -1,5 +1,5 @@
 // Saf olasılık fonksiyonları ve bahis değerlendirme (sunucu + istemci)
-import { BookmakerProfile, CountFamily, EvaluatedPick, MatchOdds, OutcomeSelection, Sample } from "./types";
+import { BookmakerProfile, CountFamily, EvaluatedPick, MatchOdds, OutcomeSelection, Sample, TacticalReaction } from "./types";
 
 export function poissonPmf(lambda: number, maxK: number): number[] {
   const out: number[] = [];
@@ -265,6 +265,91 @@ export interface RankOptions {
   bookie?: BookmakerProfile;
   group?: string;
   dir?: "all" | "over" | "under";
+  reactions?: TacticalReaction[];
+  onlyTactical?: boolean;
+}
+
+/**
+ * Bir bahis seçiminin maçtaki aktif Taktiksel Reaksiyonlarla (stil çarpışması) örtüşüp örtüşmediğini kontrol eder.
+ * Aynı yöndeyse güven puanını artırıp etiketler; ters yöndeyse küçük puan kırar.
+ */
+function applyReactionAlignment(
+  pick: EvaluatedPick,
+  reactions?: TacticalReaction[]
+): EvaluatedPick {
+  if (!reactions || reactions.length === 0) return pick;
+
+  let metric: string | null = null;
+  let side: "home" | "away" | "total" = "total";
+  let dir: "over" | "under" | null = null;
+
+  if (pick.key === "kg:var") {
+    metric = "goals";
+    side = "total";
+    dir = "over";
+  } else if (pick.key === "kg:yok") {
+    metric = "goals";
+    side = "total";
+    dir = "under";
+  } else {
+    const parts = pick.key.split(":");
+    if (parts.length === 4) {
+      metric = parts[0].replace(/^ht_/, "");
+      side = parts[1] as "home" | "away" | "total";
+      dir = parts[3] as "over" | "under";
+    }
+  }
+  if (!metric || !dir) return pick;
+
+  let bestAligned: { rx: TacticalReaction; bonus: number } | null = null;
+  let opposingPenalty = 0;
+
+  for (const rx of reactions) {
+    const metricMatches =
+      rx.metric === metric ||
+      (rx.metric === "shots" && metric === "sot") ||
+      (rx.metric === "fouls" && metric === "yellow") ||
+      (rx.metric === "corners" && metric === "shots" && rx.id.startsWith("corner-siege")) ||
+      (rx.metric === "goals" && metric === "htGoals");
+    if (!metricMatches) continue;
+
+    const sideMatches =
+      rx.target === "both" ||
+      rx.target === side ||
+      (side === "total" && rx.multiplier !== 1);
+    if (!sideMatches) continue;
+
+    const boostsOver = rx.multiplier > 1;
+    const isAligned = (boostsOver && dir === "over") || (!boostsOver && dir === "under");
+    const strength = Math.abs(rx.multiplier - 1);
+
+    if (isAligned) {
+      const exactSide = rx.target === side || rx.target === "both";
+      const bonus = strength >= 0.08 ? (exactSide ? 5 : 3) : exactSide ? 4 : 2;
+      if (!bestAligned || bonus > bestAligned.bonus) {
+        bestAligned = { rx, bonus };
+      }
+    } else if (rx.target === side || rx.target === "both") {
+      opposingPenalty = Math.max(opposingPenalty, strength >= 0.08 ? 4 : 2);
+    }
+  }
+
+  if (bestAligned) {
+    return {
+      ...pick,
+      confidence: Math.min(92, pick.confidence + bestAligned.bonus),
+      reactionTag: bestAligned.rx.title,
+      reactionDelta: bestAligned.bonus,
+    };
+  }
+  if (opposingPenalty > 0) {
+    return {
+      ...pick,
+      confidence: Math.max(35, pick.confidence - opposingPenalty),
+      reactionDelta: -opposingPenalty,
+    };
+  }
+  return pick;
 }
 
 /**
@@ -283,6 +368,8 @@ export function rankTopPicks(
   const bookie = opts.bookie ?? "international";
   const groupFilter = opts.group && opts.group !== "all" ? opts.group : null;
   const dirFilter = opts.dir && opts.dir !== "all" ? opts.dir : null;
+  const reactions = opts.reactions;
+  const onlyTactical = Boolean(opts.onlyTactical);
   const odds = opts.odds;
 
   const best = new Map<string, EvaluatedPick>();
@@ -299,7 +386,7 @@ export function rankTopPicks(
     }
 
     // İddaa profilindeysek canlı uluslararası oranı İddaa marjına uyarla (~%6.5 düşüş), 1xBet/Melbet'te direkt kullan
-    const pick: EvaluatedPick =
+    const oddsAdjusted: EvaluatedPick =
       rawPick.bookOdds && bookie === "iddaa"
         ? {
             ...rawPick,
@@ -308,6 +395,10 @@ export function rankTopPicks(
             valueEdge: Math.round((rawPick.probability - (100 / Math.max(1.04, rawPick.bookOdds * 0.935))) * 10) / 10,
           }
         : rawPick;
+
+    // Taktiksel reaksiyon uyumunu (destek +3/+5 veya ters yön -2/-4) uygula
+    const pick = applyReactionAlignment(oddsAdjusted, reactions);
+    if (onlyTactical && !pick.reactionTag) return;
 
     if (mode === "real_odds" && !pick.bookOdds) return;
     if (mode === "stats" && !isStatMarket) return;
