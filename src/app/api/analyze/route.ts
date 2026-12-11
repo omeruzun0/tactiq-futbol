@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { analyzeMatch } from "@/lib/football/analyze";
-import { ensurePlayersForTeams } from "@/lib/football/espn";
+import { ensurePlayersForTeams, fetchFixtureReferee } from "@/lib/football/espn";
 import { fetchFixtureOdds } from "@/lib/football/odds";
 import { loadStore } from "@/lib/football/store";
 
@@ -18,10 +18,13 @@ export async function GET(req: NextRequest) {
     const store = loadStore();
     const fx = fixtureId ? store.fixtures[fixtureId] : undefined;
 
-    // Oyuncu verisi ve (yaklaşan maçsa) gerçek piyasa oranlarını paralel çek
-    const [, odds] = await Promise.all([
+    const explicitRef = sp.get("referee") || undefined;
+
+    // Oyuncu verisi, gerçek piyasa oranları ve (atanmışsa) maç hakemini paralel çek
+    const [, odds, liveRef] = await Promise.all([
       ensurePlayersForTeams([home, away], 6),
       fx ? fetchFixtureOdds(fx.leagueId, fx.id, fx.home.name, fx.away.name, true) : Promise.resolve(null),
+      !explicitRef && fx && !fx.referee ? fetchFixtureReferee(fx.leagueId, fx.id) : Promise.resolve(undefined),
     ]);
 
     const missingRaw = sp.get("missing") || "";
@@ -35,7 +38,7 @@ export async function GET(req: NextRequest) {
     const result = analyzeMatch(home, away, {
       fixtureId,
       leagueId: sp.get("league") ? Number(sp.get("league")) : undefined,
-      referee: sp.get("referee") || undefined,
+      referee: explicitRef ?? liveRef,
       missingPlayerIds,
       odds,
       bookie,

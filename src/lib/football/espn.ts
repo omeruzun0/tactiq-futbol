@@ -293,6 +293,10 @@ export async function ensurePlayersForTeams(teamIds: number[], recentLimit = 6):
           changed = true;
         }
         if (detail?.ht) fx.ht = detail.ht;
+        if (detail?.referee) {
+          fx.referee = detail.referee;
+          changed = true;
+        }
       } catch {
         // yoksay
       }
@@ -300,4 +304,29 @@ export async function ensurePlayersForTeams(teamIds: number[], recentLimit = 6):
   );
 
   if (changed) saveStore(store);
+}
+
+type RefCacheG = typeof globalThis & {
+  __espnRefCache?: Map<number, { expiresAt: number; referee?: string }>;
+};
+const refG = globalThis as RefCacheG;
+const REF_TTL_MS = 2 * 60 * 60 * 1000; // 2 saat
+
+/** Yaklaşan maç için ESPN'de atanan hakem bilgisini çeker (ücretsiz, 2 saat önbellekli). */
+export async function fetchFixtureReferee(leagueId: number, fixtureId: number): Promise<string | undefined> {
+  const lg = leagueById(leagueId);
+  if (!lg) return undefined;
+  const cache = (refG.__espnRefCache ??= new Map());
+  const hit = cache.get(fixtureId);
+  if (hit && hit.expiresAt > Date.now()) return hit.referee;
+  try {
+    const j = await fetchJson(`${BASE}/${lg.espnSlug}/summary?event=${fixtureId}`);
+    const name = j?.gameInfo?.officials?.[0]?.displayName;
+    const referee = typeof name === "string" && name.trim() ? name.trim() : undefined;
+    cache.set(fixtureId, { expiresAt: Date.now() + REF_TTL_MS, referee });
+    return referee;
+  } catch {
+    cache.set(fixtureId, { expiresAt: Date.now() + 15 * 60 * 1000, referee: undefined });
+    return undefined;
+  }
 }

@@ -163,7 +163,7 @@ export function computeReactionsAndPlayerImpact(
   A: TeamInfo,
   homePlayers: PlayerImpactProfile[],
   awayPlayers: PlayerImpactProfile[],
-  refCtx?: { name: string; foulsFactor: number; yellowFactor: number },
+  refCtx?: { name: string; foulsFactor: number; yellowFactor: number; avgFouls?: number; avgYellow?: number },
   matchTs?: number
 ): ReactionMultipliers {
   // 0) EV / DEPLASMAN STİL KAYMASI (Ev sahibi ev kimliğiyle, deplasman dış saha kimliğiyle değerlendirilir)
@@ -503,21 +503,52 @@ export function computeReactionsAndPlayerImpact(
     }
   }
 
-  // 9) SERT HAKEM × SERT TAKIM ÇARPIŞMASI (Kart & Faul)
+  // 9) HAKEM ETKİSİ × OYUN SERTLİĞİ (Faul & Kart)
   const hRough = Math.max(hp.foulsCommitted ?? 50, hp.press ?? 50);
   const aRough = Math.max(ap.foulsCommitted ?? 50, ap.press ?? 50);
-  if (refCtx && (refCtx.yellowFactor >= 1.12 || refCtx.foulsFactor >= 1.10) && (hRough >= 62 || aRough >= 62)) {
-    const cMult = 1.08;
-    mult(home, "yellow", cMult);
-    mult(away, "yellow", cMult);
-    reactions.push({
-      id: "ref-card-clash",
-      title: `Sert Hakem (${refCtx.name}) × Sert Oyun`,
-      target: "both",
-      metric: "yellow",
-      multiplier: cMult,
-      explanation: `Hakem ${refCtx.name} kart/faul eşiği yüksek (kart x${refCtx.yellowFactor.toFixed(2)}, faul x${refCtx.foulsFactor.toFixed(2)}) ve takımların sertlik profili yüksek — Sarı Kart Üst potansiyeli artıyor.`,
-    });
+  if (refCtx) {
+    // 9a) Düdüğü bol hakem → Faul Üst etkisi (yüksek faullü hakem doğrudan faule ek ivme verir)
+    if (refCtx.foulsFactor >= 1.11 || (refCtx.foulsFactor >= 1.07 && (hRough >= 58 || aRough >= 58))) {
+      const fMult = refCtx.foulsFactor >= 1.13 ? 1.08 : 1.06;
+      mult(home, "fouls", fMult);
+      mult(away, "fouls", fMult);
+      reactions.push({
+        id: "ref-foul-high",
+        title: `Düdüğü Bol Hakem (${refCtx.name}) → Faul Artışı`,
+        target: "both",
+        metric: "fouls",
+        multiplier: fMult,
+        explanation: `Hakem ${refCtx.name} lig ortalamasının üzerinde faul çalıyor (faul x${refCtx.foulsFactor.toFixed(2)}${refCtx.avgFouls ? `, ort. ${refCtx.avgFouls} faul/maç` : ""}) — Faul Üst beklentisi ve güveni güçleniyor.`,
+      });
+    } else if (refCtx.foulsFactor <= 0.92 && hRough <= 66 && aRough <= 66) {
+      // 9b) Oyunu oynatan / az düdük çalan hakem → Faul Alt etkisi
+      const fMult = refCtx.foulsFactor <= 0.88 ? 0.93 : 0.95;
+      mult(home, "fouls", fMult);
+      mult(away, "fouls", fMult);
+      reactions.push({
+        id: "ref-foul-low",
+        title: `Akıcı Hakem (${refCtx.name}) → Faul Düşüşü`,
+        target: "both",
+        metric: "fouls",
+        multiplier: fMult,
+        explanation: `Hakem ${refCtx.name} oyunu fazla kesmiyor (faul x${refCtx.foulsFactor.toFixed(2)}${refCtx.avgFouls ? `, ort. ${refCtx.avgFouls} faul/maç` : ""}) — Faul Alt beklentisi ve güveni güçleniyor.`,
+      });
+    }
+
+    // 9c) Sert hakem × sert takım → Sarı Kart Üst
+    if ((refCtx.yellowFactor >= 1.12 || refCtx.foulsFactor >= 1.10) && (hRough >= 62 || aRough >= 62)) {
+      const cMult = 1.08;
+      mult(home, "yellow", cMult);
+      mult(away, "yellow", cMult);
+      reactions.push({
+        id: "ref-card-clash",
+        title: `Sert Hakem (${refCtx.name}) × Sert Oyun`,
+        target: "both",
+        metric: "yellow",
+        multiplier: cMult,
+        explanation: `Hakem ${refCtx.name} kart/faul eşiği yüksek (kart x${refCtx.yellowFactor.toFixed(2)}, faul x${refCtx.foulsFactor.toFixed(2)}) ve takımların sertlik profili yüksek — Sarı Kart Üst potansiyeli artıyor.`,
+      });
+    }
   }
 
   // 10) KAPALI SAVUNMAYI AÇAMAMA → UZAKTAN & BLOKLANAN ŞUT PARADOKSU (Normal Şut ↑, Korner ↑, İsabetli Şut ↓)

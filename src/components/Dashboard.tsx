@@ -95,7 +95,8 @@ export default function Dashboard() {
     awayId: number,
     fixtureId?: number,
     missingIds: number[] = [],
-    overrideBookie?: BookmakerProfile
+    overrideBookie?: BookmakerProfile,
+    overrideReferee?: string
   ) => {
     setActiveQuery({ homeId, awayId, fixtureId });
     setLoading(true);
@@ -108,6 +109,7 @@ export default function Dashboard() {
       });
       if (fixtureId) qs.set("fixture", String(fixtureId));
       if (missingIds.length) qs.set("missing", missingIds.join(","));
+      if (overrideReferee) qs.set("referee", overrideReferee);
       const r = await fetch(`/api/analyze?${qs}`);
       const d = await r.json();
       if (!r.ok) throw new Error(d.error || "Analiz yapılamadı");
@@ -125,7 +127,19 @@ export default function Dashboard() {
     const cur = new Set(result.missingPlayerIds || []);
     if (cur.has(playerId)) cur.delete(playerId);
     else cur.add(playerId);
-    analyze(activeQuery.homeId, activeQuery.awayId, activeQuery.fixtureId, [...cur]);
+    analyze(activeQuery.homeId, activeQuery.awayId, activeQuery.fixtureId, [...cur], undefined, result.referee?.name);
+  };
+
+  const handleSelectReferee = (refereeName: string) => {
+    if (!activeQuery || !result) return;
+    analyze(
+      activeQuery.homeId,
+      activeQuery.awayId,
+      activeQuery.fixtureId,
+      result.missingPlayerIds || [],
+      undefined,
+      refereeName || undefined
+    );
   };
 
   const grouped = useMemo(() => {
@@ -355,7 +369,11 @@ export default function Dashboard() {
             ) : error ? (
               <div className="rounded-2xl border border-rose-500/40 bg-rose-500/10 p-6 text-sm text-rose-200">{error}</div>
             ) : result ? (
-              <AnalysisView result={result} onToggleMissing={handleToggleMissing} />
+              <AnalysisView
+                result={result}
+                onToggleMissing={handleToggleMissing}
+                onSelectReferee={handleSelectReferee}
+              />
             ) : (
               <CouponScanner
                 bookie={bookie}

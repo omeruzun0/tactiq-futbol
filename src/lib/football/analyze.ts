@@ -258,27 +258,54 @@ export function analyzeMatch(homeId: number, awayId: number, opts: AnalyzeOption
   }
   const refereeName = opts.referee ?? fx?.referee;
 
-  // Hakem etkisi (taktiksel reaksiyonlara da girebilmesi için önce hesaplanır)
+  // Hakem etkisi (faul & kart beklentisine + taktiksel reaksiyonlara doğrudan girer)
+  const buildRefInfo = (r: {
+    name: string;
+    matches: number;
+    foulsRel: number[];
+    yellowRel: number[];
+    foulsRaw: number[];
+    yellowRaw: number[];
+  }): RefereeInfo => {
+    const fm = r.foulsRel.length ? r.foulsRel.reduce((a, b) => a + b, 0) / r.foulsRel.length : 1;
+    const ym = r.yellowRel.length ? r.yellowRel.reduce((a, b) => a + b, 0) / r.yellowRel.length : 1;
+    const fFactor = Math.max(0.8, Math.min(1.24, shrink(fm, r.foulsRel.length, 1, 4)));
+    const yFactor = Math.max(0.8, Math.min(1.24, shrink(ym, r.yellowRel.length, 1, 4)));
+    const avgFouls = r.foulsRaw.length
+      ? Math.round((r.foulsRaw.reduce((a, b) => a + b, 0) / r.foulsRaw.length) * 10) / 10
+      : undefined;
+    const avgYellow = r.yellowRaw.length
+      ? Math.round((r.yellowRaw.reduce((a, b) => a + b, 0) / r.yellowRaw.length) * 10) / 10
+      : undefined;
+    return {
+      name: r.name,
+      matches: r.matches,
+      foulsFactor: Math.round(fFactor * 100) / 100,
+      yellowFactor: Math.round(yFactor * 100) / 100,
+      avgFouls,
+      avgYellow,
+    };
+  };
+
   let referee: RefereeInfo | undefined;
   let refFouls = 1;
   let refYellow = 1;
   if (refereeName) {
     const r = ds.referees.get(refereeName.toLowerCase());
     if (r && r.matches >= 2) {
-      const fm = r.foulsRel.length ? r.foulsRel.reduce((a, b) => a + b, 0) / r.foulsRel.length : 1;
-      const ym = r.yellowRel.length ? r.yellowRel.reduce((a, b) => a + b, 0) / r.yellowRel.length : 1;
-      refFouls = shrink(fm, r.foulsRel.length, 1, 6);
-      refYellow = shrink(ym, r.yellowRel.length, 1, 6);
-      referee = {
-        name: r.name,
-        matches: r.matches,
-        foulsFactor: Math.round(refFouls * 100) / 100,
-        yellowFactor: Math.round(refYellow * 100) / 100,
-      };
+      referee = buildRefInfo(r);
+      refFouls = referee.foulsFactor;
+      refYellow = referee.yellowFactor;
     } else {
       referee = { name: refereeName, matches: r?.matches ?? 0, foulsFactor: 1, yellowFactor: 1 };
     }
   }
+
+  const leagueReferees: RefereeInfo[] = [...ds.referees.values()]
+    .filter((r) => r.matches >= 2 && r.foulsRaw.length >= 2 && (r.leagues.has(compId) || compId === 2 || compId === 3))
+    .sort((a, b) => b.matches - a.matches)
+    .slice(0, 35)
+    .map(buildRefInfo);
 
   // Oyuncu profilleri ve taktiksel reaksiyon çarpanları
   const missingPlayerIds = opts.missingPlayerIds ?? [];
@@ -778,6 +805,7 @@ export function analyzeMatch(homeId: number, awayId: number, opts: AnalyzeOption
     competition: { id: compId, name: leagueById(compId)?.name ?? String(compId) },
     kickoff: fx?.date,
     referee,
+    leagueReferees,
     odds: opts.odds ?? null,
     expected,
     topScores: scores.slice(0, 8).map((s) => ({ ...s, p: Math.round(s.p * 1000) / 10 })),

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { analyzeMatch } from "@/lib/football/analyze";
 import { getDataset } from "@/lib/football/dataset";
+import { fetchFixtureReferee } from "@/lib/football/espn";
 import { rankTopPicks } from "@/lib/football/markets";
 import { fetchFixtureOdds } from "@/lib/football/odds";
 import { clearSoccerOddsPapiCache, getOddsPapiBatchMeta } from "@/lib/oddspapi";
@@ -58,16 +59,21 @@ export async function GET(req: NextRequest) {
     .sort((a, b) => a.ts - b.ts)
     .slice(0, 32);
 
-  // Paralel (6'lı) olarak gerçek 1xBet bahis oranlarını çek (12 saatlik toplu lig havuzu = en fazla 1-2 istek!)
+  // Paralel (6'lı) olarak gerçek 1xBet bahis oranlarını + (atanmışsa) maç hakemlerini çek
   if (force) clearSoccerOddsPapiCache();
   const oddsMap = new Map<number, MatchOdds | null>();
+  const refMap = new Map<number, string | undefined>();
   let idx = 0;
   await Promise.all(
     Array.from({ length: Math.min(6, upcoming.length) }, async () => {
       while (idx < upcoming.length) {
         const fx = upcoming[idx++];
-        const o = await fetchFixtureOdds(fx.leagueId, fx.id, fx.home.name, fx.away.name, true, false);
+        const [o, liveRef] = await Promise.all([
+          fetchFixtureOdds(fx.leagueId, fx.id, fx.home.name, fx.away.name, true, false),
+          fx.referee ? Promise.resolve(fx.referee) : fetchFixtureReferee(fx.leagueId, fx.id),
+        ]);
         oddsMap.set(fx.id, o);
+        if (liveRef) refMap.set(fx.id, liveRef);
       }
     })
   );
@@ -80,7 +86,7 @@ export async function GET(req: NextRequest) {
       const analysis = analyzeMatch(fx.home.id, fx.away.id, {
         fixtureId: fx.id,
         leagueId: fx.leagueId,
-        referee: fx.referee,
+        referee: refMap.get(fx.id) ?? fx.referee,
         odds,
         bookie,
       });

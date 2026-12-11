@@ -151,6 +151,8 @@ export interface RefereeInfo {
   matches: number;
   foulsFactor: number;
   yellowFactor: number;
+  avgFouls?: number;
+  avgYellow?: number;
 }
 
 export interface TacticalReaction {
@@ -185,6 +187,7 @@ export interface AnalysisResult {
   competition: { id: number; name: string };
   kickoff?: string;
   referee?: RefereeInfo;
+  leagueReferees?: RefereeInfo[];
   odds?: MatchOdds | null;
   expected: Partial<Record<Metric, { home: number; away: number }>>;
   topScores: Array<{ home: number; away: number; p: number }>;

@@ -49,6 +49,9 @@ export interface RefereeAgg {
   matches: number;
   foulsRel: number[];
   yellowRel: number[];
+  foulsRaw: number[];
+  yellowRaw: number[];
+  leagues: Set<number>;
 }
 
 export interface Dataset {
@@ -326,10 +329,30 @@ function buildReferees(ds: Dataset) {
       const ny = getNorm(ds, m.leagueId, "yellow", true) + getNorm(ds, m.leagueId, "yellow", false);
       const key = m.referee.toLowerCase();
       let r = ds.referees.get(key);
-      if (!r) ds.referees.set(key, (r = { name: m.referee, matches: 0, foulsRel: [], yellowRel: [] }));
+      if (!r) {
+        ds.referees.set(
+          key,
+          (r = {
+            name: m.referee,
+            matches: 0,
+            foulsRel: [],
+            yellowRel: [],
+            foulsRaw: [],
+            yellowRaw: [],
+            leagues: new Set<number>(),
+          })
+        );
+      }
       r.matches++;
-      if (Number.isFinite(fouls) && nf > 0) r.foulsRel.push(fouls / nf);
-      if (Number.isFinite(yellow) && ny > 0) r.yellowRel.push(yellow / ny);
+      r.leagues.add(m.leagueId);
+      if (Number.isFinite(fouls) && nf > 0) {
+        r.foulsRel.push(fouls / nf);
+        r.foulsRaw.push(fouls);
+      }
+      if (Number.isFinite(yellow) && ny > 0) {
+        r.yellowRel.push(yellow / ny);
+        r.yellowRaw.push(yellow);
+      }
     }
   }
 }

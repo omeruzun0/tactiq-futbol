@@ -475,9 +475,11 @@ type Tab = "picks" | "markets" | "players" | "similar" | "style";
 export default function AnalysisView({
   result,
   onToggleMissing,
+  onSelectReferee,
 }: {
   result: AnalysisResult;
   onToggleMissing: (playerId: number) => void;
+  onSelectReferee?: (refereeName: string) => void;
 }) {
   const [tab, setTab] = useState<Tab>("picks");
   const [group, setGroup] = useState<MarketGroup>("Şut");
@@ -514,12 +516,48 @@ export default function AnalysisView({
             {result.competition.name}
             {result.kickoff && ` • ${new Date(result.kickoff).toLocaleString("tr-TR", { dateStyle: "medium", timeStyle: "short" })}`}
           </span>
-          {result.referee && (
-            <span className="rounded-full border border-slate-700 px-2.5 py-0.5">
-              Hakem: {result.referee.name}
-              {result.referee.matches >= 2 && ` • faul x${result.referee.foulsFactor} • kart x${result.referee.yellowFactor}`}
-            </span>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {result.referee && (
+              <span className="rounded-full border border-slate-700 bg-slate-950/80 px-2.5 py-0.5 text-[11px] text-slate-200">
+                Hakem: <strong>{result.referee.name}</strong>
+                {result.referee.matches >= 2 && (
+                  <>
+                    {" "}•{" "}
+                    <span
+                      className={
+                        result.referee.foulsFactor >= 1.07
+                          ? "font-bold text-amber-300"
+                          : result.referee.foulsFactor <= 0.93
+                          ? "font-bold text-cyan-300"
+                          : "text-slate-300"
+                      }
+                    >
+                      {result.referee.avgFouls ? `${result.referee.avgFouls} faul ` : ""}
+                      (x{result.referee.foulsFactor})
+                    </span>
+                    {" "}• kart x{result.referee.yellowFactor}
+                  </>
+                )}
+              </span>
+            )}
+            {onSelectReferee && result.leagueReferees && result.leagueReferees.length > 0 && (
+              <select
+                value={result.referee?.name ?? ""}
+                onChange={(e) => onSelectReferee(e.target.value)}
+                className="rounded-full border border-slate-700 bg-slate-950 px-2.5 py-0.5 text-[11px] text-slate-300 focus:border-emerald-500 focus:outline-none"
+                title="Hakem seçildiğinde faul ve kart tahminleri otomatik güncellenir"
+              >
+                <option value="">
+                  {result.referee ? "Hakemi değiştir..." : "Hakem seç (faul etkisi)..."}
+                </option>
+                {result.leagueReferees.map((r) => (
+                  <option key={r.name} value={r.name}>
+                    {r.name} • {r.avgFouls ?? "-"} faul (x{r.foulsFactor})
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
         </div>
         <div className="mt-4 grid grid-cols-[1fr_auto_1fr] items-center gap-3 text-center">
           {[result.home, result.away].map((t, i) => (
