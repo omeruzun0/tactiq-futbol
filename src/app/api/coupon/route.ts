@@ -44,13 +44,18 @@ export async function GET(req: NextRequest) {
   const ds = getDataset();
 
   const now = Date.now();
-  const startOfToday = new Date();
-  startOfToday.setHours(0, 0, 0, 0);
-  const until = now + days * 86400000;
+  // Türkiye saat dilimine (UTC+3) göre takvim günü sınırları:
+  // days=1 ("Sadece Bugün") -> yalnızca bugünün 00:00 - 23:59 TR arası maçları (yarını göstermez)
+  const TR_OFFSET_MS = 3 * 3600 * 1000;
+  const nowTr = new Date(now + TR_OFFSET_MS);
+  const startOfTodayTr =
+    Date.UTC(nowTr.getUTCFullYear(), nowTr.getUTCMonth(), nowTr.getUTCDate(), 0, 0, 0, 0) -
+    TR_OFFSET_MS;
+  const until = startOfTodayTr + days * 86400000 - 1;
 
   const upcoming = Object.values(store.fixtures)
     .filter((f) => {
-      if (f.ts < startOfToday.getTime() || f.ts > until || !UPCOMING.has(f.status)) return false;
+      if (f.ts < startOfTodayTr || f.ts > until || !UPCOMING.has(f.status)) return false;
       const h = ds.teams.get(f.home.id);
       const a = ds.teams.get(f.away.id);
       // En az 5 maçlık verisi olan takımlar (küçük örneklem gürültüsünü önler)

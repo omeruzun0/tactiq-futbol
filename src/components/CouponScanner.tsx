@@ -91,7 +91,7 @@ export default function CouponScanner({
   const [error, setError] = useState<string | null>(null);
 
   const scan = useCallback(async (force = false) => {
-    const cacheKey = `tactiq_football_coupon_v1:${days}:${minOdds}:${legs}:${mode}:${group}:${dir}:${onlyTactical ? 1 : 0}:${bookie}`;
+    const cacheKey = `tactiq_football_coupon_v2:${days}:${minOdds}:${legs}:${mode}:${group}:${dir}:${onlyTactical ? 1 : 0}:${bookie}`;
     if (!force) {
       const cached = readCouponCache(cacheKey);
       if (cached && cached.data) {
