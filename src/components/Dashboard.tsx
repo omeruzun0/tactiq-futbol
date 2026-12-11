@@ -161,40 +161,57 @@ export default function Dashboard() {
 
   return (
     <div className="min-h-screen bg-[#070b14] text-slate-100">
-      <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-[#070b14]/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3">
-          <div className="flex items-center gap-3">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src="/logo.jpg"
-              alt="Logo"
-              className="h-11 w-11 rounded-xl border border-emerald-500/40 object-cover shadow-md shadow-emerald-500/10"
-            />
-            <div>
-              <h1 className="text-base font-extrabold tracking-tight text-white">SERT/HIZLI/ÇÖZÜNÜRLÜK</h1>
-              <p className="text-xs text-slate-400">Oyun tarzı benzerliğine göre bahis güvenilirlik analizi</p>
+      <header
+        className="sticky top-0 z-30 border-b border-slate-800/80 bg-[#070b14]/95 backdrop-blur-md"
+        style={{ paddingTop: "env(safe-area-inset-top, 0px)" }}
+      >
+        <div className="mx-auto flex max-w-7xl flex-col gap-2.5 px-3 py-2.5 sm:px-4 sm:py-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/logo.jpg"
+                alt="Logo"
+                className="h-9 w-9 rounded-xl border border-emerald-500/40 object-cover shadow-md shadow-emerald-500/10 sm:h-11 sm:w-11"
+              />
+              <div>
+                <h1 className="text-sm font-extrabold tracking-tight text-white sm:text-base">
+                  SERT/HIZLI/ÇÖZÜNÜRLÜK
+                </h1>
+                <p className="hidden text-xs text-slate-400 sm:block">
+                  Oyun tarzı benzerliğine göre bahis güvenilirlik analizi
+                </p>
+              </div>
             </div>
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 lg:hidden"
+            >
+              <Settings className="h-3.5 w-3.5" /> Ayarlar
+            </button>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {/* Spor & Ekran Seçici: Futbol | NBA | EuroLeague | Başarı Karnesi */}
-            <div className="inline-flex flex-wrap rounded-xl border border-slate-700 bg-slate-900 p-0.5 text-xs">
+            <div className="grid w-full grid-cols-4 gap-1 rounded-xl border border-slate-700 bg-slate-900 p-1 text-xs sm:inline-flex sm:w-auto sm:gap-0 sm:p-0.5">
               {(
                 [
-                  { id: "football", label: "Futbol", cls: "bg-emerald-500 text-slate-950" },
-                  { id: "nba", label: "NBA", cls: "bg-orange-500 text-slate-950" },
-                  { id: "euroleague", label: "EuroLeague", cls: "bg-amber-400 text-slate-950" },
-                  { id: "backtest", label: "Başarı Karnesi", cls: "bg-cyan-400 text-slate-950" },
+                  { id: "football", label: "Futbol", shortLabel: "Futbol", cls: "bg-emerald-500 text-slate-950" },
+                  { id: "nba", label: "NBA", shortLabel: "NBA", cls: "bg-orange-500 text-slate-950" },
+                  { id: "euroleague", label: "EuroLeague", shortLabel: "EuroLig", cls: "bg-amber-400 text-slate-950" },
+                  { id: "backtest", label: "Başarı Karnesi", shortLabel: "Karne", cls: "bg-cyan-400 text-slate-950" },
                 ] as const
               ).map((s) => (
                 <button
                   key={s.id}
                   type="button"
                   onClick={() => setSport(s.id)}
-                  className={`rounded-lg px-2.5 py-1.5 font-extrabold transition ${
+                  className={`rounded-lg px-2 py-2 text-center font-extrabold transition sm:px-2.5 sm:py-1.5 ${
                     sport === s.id ? s.cls : "text-slate-300 hover:text-white"
                   }`}
                 >
-                  {s.label}
+                  <span className="sm:hidden">{s.shortLabel}</span>
+                  <span className="hidden sm:inline">{s.label}</span>
                 </button>
               ))}
             </div>
@@ -249,7 +266,7 @@ export default function Dashboard() {
             )}
             <button
               onClick={() => setSettingsOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+              className="hidden items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400 lg:inline-flex"
             >
               <Settings className="h-3.5 w-3.5" /> Veri Ayarları
             </button>
