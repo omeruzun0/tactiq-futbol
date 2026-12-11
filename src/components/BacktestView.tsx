@@ -108,6 +108,7 @@ export default function BacktestView() {
             onChange={(e) => setDays(Number(e.target.value))}
             className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-semibold text-white"
           >
+            <option value={1}>Son 1 Gün (Dün / Bu Gece)</option>
             <option value={7}>Son 7 Gün</option>
             <option value={14}>Son 14 Gün</option>
             <option value={30}>Son 30 Gün</option>
@@ -154,7 +155,9 @@ export default function BacktestView() {
             <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 text-center">
               <div className="text-xs font-semibold text-slate-400">İncelenen Bitmiş Maç</div>
               <div className="mt-1 text-3xl font-black text-cyan-400">{data.gamesChecked}</div>
-              <div className="text-xs text-slate-400">Son {data.days} gün</div>
+              <div className="text-xs text-slate-400">
+                {data.days === 1 ? "Son 1 gün (Dün / Bu gece)" : `Son ${data.days} gün`}
+              </div>
             </div>
           </div>
 
@@ -200,7 +203,7 @@ export default function BacktestView() {
                     <th className="py-2 text-left">Tarih / Maç</th>
                     <th className="py-2 text-left">Pazar</th>
                     <th className="py-2 text-left">Tahmin</th>
-                    <th className="py-2 text-right">Güven</th>
+                    <th className="py-2 text-right">Güven ↓</th>
                     <th className="py-2 text-right">Gerçekleşen</th>
                     <th className="py-2 text-center">Sonuç</th>
                   </tr>

@@ -71,6 +71,16 @@ function boxStat(p: NbaPlayerBox, stat: NbaStatKey): number {
   return p.reb + p.ast;
 }
 
+// Türkiye spor günü sınırı: öğlen 12:00 TR (09:00 UTC)
+// Akşamki Avrupa maçları (14:00-00:00 TR) + sabaha karşı NBA maçları (00:00-09:00 TR) tek bir gün olarak gruplanır.
+function getRecentSportDayCutoff(finishedTs: number[], nowMs = Date.now()): number {
+  const now = new Date(nowMs);
+  const todayNoonTr = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 9, 0, 0, 0);
+  const lastNoonTr = nowMs >= todayNoonTr ? todayNoonTr : todayNoonTr - 86400000;
+  if (finishedTs.some((ts) => ts >= lastNoonTr)) return lastNoonTr;
+  return lastNoonTr - 86400000;
+}
+
 async function runBasketBacktest(league: BasketLeague, days: number, minConf: number) {
   const store = loadNbaStore(league);
   // Başarı karnesi doğrudan açıldığında veri 6 saatten eskiyse arka planda güncel maçları otomatik çek
@@ -83,9 +93,13 @@ async function runBasketBacktest(league: BasketLeague, days: number, minConf: nu
   ) {
     startNbaSync(league);
   }
-  const cutoff = Date.now() - days * 86400000;
-  const finished = Object.values(store.games)
-    .filter((g) => g.status === "FINAL" && g.players && g.ts >= cutoff)
+  const allFinished = Object.values(store.games).filter((g) => g.status === "FINAL" && g.players);
+  const cutoff =
+    days === 1
+      ? getRecentSportDayCutoff(allFinished.map((g) => g.ts))
+      : Date.now() - days * 86400000;
+  const finished = allFinished
+    .filter((g) => g.ts >= cutoff)
     .sort((a, b) => b.ts - a.ts)
     .slice(0, 45);
 
@@ -190,9 +204,15 @@ function evalFootballPickActual(fx: StoredFixture, key: string): { actual: strin
 
 function runFootballBacktest(days: number, minConf: number) {
   const store = loadStore();
-  const cutoff = Date.now() - days * 86400000;
-  const finished = Object.values(store.fixtures)
-    .filter((f) => FINISHED.has(f.status) && f.goals.home !== null && f.stats && f.ts >= cutoff)
+  const allFinished = Object.values(store.fixtures).filter(
+    (f) => FINISHED.has(f.status) && f.goals.home !== null && f.stats
+  );
+  const cutoff =
+    days === 1
+      ? getRecentSportDayCutoff(allFinished.map((f) => f.ts))
+      : Date.now() - days * 86400000;
+  const finished = allFinished
+    .filter((f) => f.ts >= cutoff)
     .sort((a, b) => b.ts - a.ts)
     .slice(0, 45);
 
@@ -243,6 +263,7 @@ function summarize(
   byMarket: Map<string, { won: number; total: number }>,
   gamesChecked: number
 ) {
+  rows.sort((a, b) => b.confidence - a.confidence || b.probability - a.probability);
   const won = rows.filter((r) => r.won).length;
   const total = rows.length;
   const markets: MarketSummary[] = [...byMarket.entries()]
@@ -260,14 +281,14 @@ function summarize(
     total,
     rate: total ? Math.round((won / total) * 1000) / 10 : 0,
     markets,
-    rows: rows.slice(0, 60),
+    rows: rows.slice(0, 100),
   };
 }
 
 export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
   const sport = sp.get("sport") || "nba";
-  const days = Math.min(30, Math.max(3, Number(sp.get("days") || 7)));
+  const days = Math.min(30, Math.max(1, Number(sp.get("days") || 7)));
   const minConf = Math.min(90, Math.max(55, Number(sp.get("minConf") || 72)));
 
   if (sport === "football") {
