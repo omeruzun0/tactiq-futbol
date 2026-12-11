@@ -10,6 +10,7 @@ export interface NbaSyncState {
   done: number;
   total: number;
   error?: string;
+  lastErrorAt?: number;
 }
 
 type G = typeof globalThis & { __basketSyncs?: Partial<Record<BasketLeague, NbaSyncState>> };
@@ -109,6 +110,7 @@ async function runEuroLeagueSync(st: NbaSyncState) {
       running: false,
       phase: "error",
       error: err instanceof Error ? err.message : String(err),
+      lastErrorAt: Date.now(),
       message: "EuroLeague senkronizasyonu durdu.",
     });
   }
@@ -135,7 +137,7 @@ async function runNbaSync(st: NbaSyncState) {
       message: `${toFetch.length} NBA maç günü taranıyor...`,
     });
 
-    await runPool(toFetch, 8, async (day) => {
+    await runPool(toFetch, 4, async (day) => {
       try {
         const list = await fetchNbaDayEvents(day, store.season);
         for (const gm of list) {
@@ -171,14 +173,16 @@ async function runNbaSync(st: NbaSyncState) {
     });
 
     let sinceSave = 0;
-    await runPool(pending, 8, async (gm) => {
+    await runPool(pending, 4, async (gm) => {
       try {
         const det = await fetchNbaGameSummary(gm);
         if (det.teamStats) gm.teamStats = det.teamStats;
-        if (det.players) gm.players = det.players;
+        if (det.players && (det.players.home.length > 0 || det.players.away.length > 0)) {
+          gm.players = det.players;
+          gm.detailFetched = true;
+        }
         if (det.spread !== undefined) gm.spread = det.spread;
         if (det.overUnder !== undefined) gm.overUnder = det.overUnder;
-        gm.detailFetched = true;
       } catch {
         // yoksay
       }
@@ -199,6 +203,7 @@ async function runNbaSync(st: NbaSyncState) {
       running: false,
       phase: "error",
       error: err instanceof Error ? err.message : String(err),
+      lastErrorAt: Date.now(),
       message: "NBA senkronizasyonu durdu.",
     });
   }

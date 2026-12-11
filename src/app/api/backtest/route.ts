@@ -4,6 +4,7 @@ import { FINISHED, StoredFixture, loadStore } from "@/lib/football/store";
 import { analyzeNbaGame } from "@/lib/nba/analyze";
 import { fetchNbaGameSummary } from "@/lib/nba/espn";
 import { loadNbaStore } from "@/lib/nba/store";
+import { getNbaSyncState, startNbaSync } from "@/lib/nba/sync";
 import { BasketLeague, NbaPlayerBox, NbaStatKey, NbaStoredGame } from "@/lib/nba/types";
 
 type NbaSummaryData = Awaited<ReturnType<typeof fetchNbaGameSummary>>;
@@ -72,6 +73,16 @@ function boxStat(p: NbaPlayerBox, stat: NbaStatKey): number {
 
 async function runBasketBacktest(league: BasketLeague, days: number, minConf: number) {
   const store = loadNbaStore(league);
+  // Başarı karnesi doğrudan açıldığında veri 6 saatten eskiyse arka planda güncel maçları otomatik çek
+  const sync = getNbaSyncState(league);
+  const lastSyncMs = store.lastSync ? Date.parse(store.lastSync) : 0;
+  if (
+    !sync.running &&
+    Date.now() - lastSyncMs > 6 * 3600 * 1000 &&
+    (sync.phase !== "error" || Date.now() - (sync.lastErrorAt ?? 0) > 3 * 60 * 1000)
+  ) {
+    startNbaSync(league);
+  }
   const cutoff = Date.now() - days * 86400000;
   const finished = Object.values(store.games)
     .filter((g) => g.status === "FINAL" && g.players && g.ts >= cutoff)

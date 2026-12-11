@@ -7,16 +7,42 @@ import {
   NbaTeamGameStats,
 } from "./types";
 
-const BASE = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba";
+const BASE_PRIMARY = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba";
+const BASE_MIRROR = "https://site.web.api.espn.com/apis/site/v2/sports/basketball/nba";
+const BASE = BASE_PRIMARY;
+
+const ESPN_HEADERS: Record<string, string> = {
+  "User-Agent":
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+  Accept: "application/json, text/plain, */*",
+  "Accept-Language": "en-US,en;q=0.9",
+  Referer: "https://www.espn.com/",
+  Origin: "https://www.espn.com",
+};
 
 function ymd(d: Date): string {
   return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
 }
 
 async function fetchJson(url: string): Promise<any> {
-  const res = await fetch(url, { cache: "no-store" });
-  if (!res.ok) throw new Error(`ESPN NBA HTTP ${res.status}`);
-  return res.json();
+  const candidates = url.startsWith(BASE_PRIMARY)
+    ? [url, url.replace(BASE_PRIMARY, BASE_MIRROR)]
+    : [url];
+  let lastStatus = 0;
+  for (const u of candidates) {
+    try {
+      const res = await fetch(u, {
+        cache: "no-store",
+        headers: ESPN_HEADERS,
+        signal: AbortSignal.timeout(12000),
+      });
+      if (res.ok) return res.json();
+      lastStatus = res.status;
+    } catch {
+      // sıradaki aynayı dene
+    }
+  }
+  throw new Error(`ESPN NBA HTTP ${lastStatus || "ERR"}`);
 }
 
 function num(v: unknown): number {
@@ -46,19 +72,34 @@ function mapStatus(ev: any): "FINAL" | "LIVE" | "SCHEDULED" {
 }
 
 export async function getNbaMatchDays(season: number): Promise<string[]> {
-  const j = await fetchJson(`${BASE}/scoreboard`);
-  const cal: string[] = j?.leagues?.[0]?.calendar || [];
   const now = new Date();
   // Normal sezon Ekim 18 civarı başlar (preseason'ı elemek için Ekim 20 sonrası!)
   const minDate = new Date(season - 1, 9, 20);
   const maxDate = new Date(now.getTime() + 4 * 86400000);
-
   const days = new Set<string>();
-  for (const iso of cal) {
-    if (typeof iso !== "string") continue;
-    const d = new Date(iso);
+
+  try {
+    const j = await fetchJson(`${BASE}/scoreboard`);
+    const cal: string[] = j?.leagues?.[0]?.calendar || [];
+    for (const iso of cal) {
+      if (typeof iso !== "string") continue;
+      const d = new Date(iso);
+      if (d >= minDate && d <= maxDate) days.add(ymd(d));
+    }
+  } catch {
+    // Takvim uç noktası 403/zaman aşımı verirse son 10 gün + 4 gün ileriyi doğrudan üret
+    const fallbackStart = new Date(Math.max(minDate.getTime(), now.getTime() - 10 * 86400000));
+    for (let t = fallbackStart.getTime(); t <= maxDate.getTime(); t += 86400000) {
+      days.add(ymd(new Date(t)));
+    }
+  }
+
+  // Bugün ve son 4 gün mutlaka listede olsun
+  for (let offset = -4; offset <= 3; offset++) {
+    const d = new Date(now.getTime() + offset * 86400000);
     if (d >= minDate && d <= maxDate) days.add(ymd(d));
   }
+
   return [...days].sort();
 }
 

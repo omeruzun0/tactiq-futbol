@@ -3,6 +3,16 @@ import { LeagueDef, leagueById } from "./leagues";
 import { FINISHED, PlayerMatchStat, StoredFixture, TeamStatLine, loadStore, saveStore } from "./store";
 
 const BASE = "https://site.api.espn.com/apis/site/v2/sports/soccer";
+const BASE_MIRROR = "https://site.web.api.espn.com/apis/site/v2/sports/soccer";
+
+const ESPN_HEADERS: Record<string, string> = {
+  "User-Agent":
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+  Accept: "application/json, text/plain, */*",
+  "Accept-Language": "en-US,en;q=0.9",
+  Referer: "https://www.espn.com/",
+  Origin: "https://www.espn.com",
+};
 
 function ymd(d: Date): string {
   const y = d.getFullYear();
@@ -12,9 +22,22 @@ function ymd(d: Date): string {
 }
 
 async function fetchJson(url: string): Promise<any> {
-  const res = await fetch(url, { cache: "no-store" });
-  if (!res.ok) throw new Error(`ESPN HTTP ${res.status}`);
-  return res.json();
+  const candidates = url.startsWith(BASE) ? [url, url.replace(BASE, BASE_MIRROR)] : [url];
+  let lastStatus = 0;
+  for (const u of candidates) {
+    try {
+      const res = await fetch(u, {
+        cache: "no-store",
+        headers: ESPN_HEADERS,
+        signal: AbortSignal.timeout(12000),
+      });
+      if (res.ok) return res.json();
+      lastStatus = res.status;
+    } catch {
+      // sıradaki aynayı dene
+    }
+  }
+  throw new Error(`ESPN HTTP ${lastStatus || "ERR"}`);
 }
 
 function num(v: unknown): number | undefined {

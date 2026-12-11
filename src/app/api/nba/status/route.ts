@@ -22,9 +22,11 @@ export async function GET(req: NextRequest) {
   const store = loadNbaStore(league);
   const sync = getNbaSyncState(league);
 
-  if (!sync.running && sync.phase !== "error") {
+  if (!sync.running) {
+    const canRetryError =
+      sync.phase !== "error" || Date.now() - (sync.lastErrorAt ?? 0) > 3 * 60 * 1000;
     const last = store.lastSync ? Date.parse(store.lastSync) : 0;
-    if (last < lastNineAmTrMs()) startNbaSync(league);
+    if (canRetryError && last < lastNineAmTrMs()) startNbaSync(league);
   }
 
   const all = Object.values(store.games);

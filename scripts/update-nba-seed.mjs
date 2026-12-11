@@ -41,13 +41,27 @@ async function runPool(items, concurrency, fn) {
 
 async function main() {
   const season = currentNbaSeason();
-  const store = { version: 1, season, games: {}, updatedAt: 0 };
+  let store = { version: 1, season, games: {}, updatedAt: 0 };
+  if (fs.existsSync(SEED_FILE)) {
+    try {
+      const prev = JSON.parse(zlib.gunzipSync(fs.readFileSync(SEED_FILE)).toString("utf8"));
+      if (prev.season === season) store = prev;
+    } catch {}
+  }
 
   const sb = await fetchJson(`${BASE}/scoreboard`);
   const cal = sb?.leagues?.[0]?.calendar || [];
   const minDate = new Date(season - 1, 9, 20); // 20 Ekim (normal sezon)
   const maxDate = new Date(Date.now() + 4 * 86400000);
-  const days = [...new Set(cal.filter((c) => typeof c === "string").map((c) => new Date(c)).filter((d) => d >= minDate && d <= maxDate).map(ymd))].sort();
+  const allDays = [...new Set(cal.filter((c) => typeof c === "string").map((c) => new Date(c)).filter((d) => d >= minDate && d <= maxDate).map(ymd))].sort();
+  const fourDaysAgo = Date.now() - 4 * 86400000;
+  const knownDays = new Set();
+  for (const gm of Object.values(store.games)) {
+    if (gm.ts < fourDaysAgo && gm.status === "FINAL" && gm.detailFetched) {
+      knownDays.add(gm.date.slice(0, 10).replace(/-/g, ""));
+    }
+  }
+  const days = allDays.filter((d) => !knownDays.has(d));
 
   console.log(`Scanning ${days.length} NBA match days for season ${season}...`);
   await runPool(days, 8, async (day) => {
@@ -63,6 +77,7 @@ async function main() {
         const t = ev?.status?.type;
         const status = t?.completed ? "FINAL" : t?.state === "in" ? "LIVE" : "SCHEDULED";
         const odds = comp?.odds?.[0];
+        const prev = store.games[ev.id];
         store.games[ev.id] = {
           id: Number(ev.id),
           season,
@@ -72,16 +87,18 @@ async function main() {
           home: { id: Number(hc.team.id), name: String(hc.team.displayName || hc.team.name), abbr: String(hc.team.abbreviation || ""), logo: hc.team.logo },
           away: { id: Number(ac.team.id), name: String(ac.team.displayName || ac.team.name), abbr: String(ac.team.abbreviation || ""), logo: ac.team.logo },
           score: { home: status !== "SCHEDULED" ? num(hc.score) : null, away: status !== "SCHEDULED" ? num(ac.score) : null },
-          spread: Number.isFinite(Number(odds?.spread)) ? Number(odds.spread) : undefined,
-          overUnder: Number.isFinite(Number(odds?.overUnder)) ? Number(odds.overUnder) : undefined,
-          detailFetched: false,
+          spread: Number.isFinite(Number(odds?.spread)) ? Number(odds.spread) : prev?.spread,
+          overUnder: Number.isFinite(Number(odds?.overUnder)) ? Number(odds.overUnder) : prev?.overUnder,
+          teamStats: prev?.detailFetched ? prev.teamStats : undefined,
+          players: prev?.detailFetched ? prev.players : undefined,
+          detailFetched: Boolean(prev?.detailFetched),
         };
       }
     } catch {}
   });
 
-  const finished = Object.values(store.games).filter((g) => g.status === "FINAL");
-  console.log(`Fetching boxscores for ${finished.length} finished NBA games...`);
+  const finished = Object.values(store.games).filter((g) => g.status === "FINAL" && !g.detailFetched);
+  console.log(`Fetching boxscores for ${finished.length} newly finished NBA games...`);
   let done = 0;
   await runPool(finished, 10, async (gm) => {
     try {
