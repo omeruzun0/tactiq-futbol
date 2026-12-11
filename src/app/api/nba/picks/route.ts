@@ -188,6 +188,6 @@ export async function GET(req: NextRequest) {
       legs: couponLegs,
       totalOdds: Math.round(totalOdds * 100) / 100,
     },
-    allPicks: activeList.slice(0, 120),
+    allPicks: activeList.slice(0, 220),
   });
 }

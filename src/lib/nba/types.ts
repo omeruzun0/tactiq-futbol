@@ -79,6 +79,18 @@ export interface NbaInjuryEntry {
   detail?: string;
 }
 
+export interface NbaAltPropLine {
+  stat: NbaStatKey;
+  /** Matematiksel barem (ör. "3 veya daha fazla" -> 2.5, alternatif alt/üst -> 19.5) */
+  line: number;
+  /** "3 veya daha fazla" tarzı tam sayı eşik bahsi ise 3, 5, 10... */
+  milestone?: number;
+  overOdds?: number;
+  underOdds?: number;
+  bookmaker?: string;
+  isExtra?: boolean;
+}
+
 export interface NbaPropLine {
   stat: NbaStatKey;
   line: number;
@@ -86,6 +98,11 @@ export interface NbaPropLine {
   underOdds?: number;
   bookmaker?: string;
   isRealLine: boolean;
+  /** Ana toplam yokken doğrudan Ek Toplam (ör. "3 veya daha fazla") üzerinden açıldıysa */
+  milestone?: number;
+  isExtra?: boolean;
+  /** 1xBet Ek Toplamlar: açık "… veya daha fazla" + alternatif alt/üst baremleri */
+  extraLines?: NbaAltPropLine[];
 }
 
 export type NbaStyleKey =
@@ -161,6 +178,12 @@ export interface NbaPropEvaluation {
   stdDev: number;
   line: number;
   isRealLine: boolean;
+  /** Ek Toplam ("3 veya daha fazla" veya alternatif barem) ise true */
+  isExtra?: boolean;
+  /** "3 veya daha fazla" eşik bahsi ise tam sayı eşiği (3, 5, 10...) */
+  milestone?: number;
+  /** Oyuncunun bu istatistikteki diğer açık 1xBet Ek Toplam seçenekleri */
+  extraLines?: NbaAltPropLine[];
   bookmaker?: string;
   overOdds?: number;
   underOdds?: number;

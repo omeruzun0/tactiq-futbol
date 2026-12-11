@@ -109,6 +109,13 @@ function fmtLine(n: number) {
   return n.toFixed(1).replace(".", ",");
 }
 
+function fmtPropLabel(pr: Pick<NbaPropEvaluation, "statLabel" | "line" | "bestSide" | "milestone">) {
+  if (pr.milestone !== undefined) {
+    return `${pr.statLabel} ${pr.milestone}+ (${pr.milestone} veya daha fazla)`;
+  }
+  return `${pr.statLabel} ${fmtLine(pr.line)} ${pr.bestSide === "over" ? "Üst" : "Alt"}`;
+}
+
 function normalCdf(z: number): number {
   const t = 1 / (1 + 0.2316419 * Math.abs(z));
   const d = 0.3989422804014327 * Math.exp((-z * z) / 2);
@@ -284,6 +291,46 @@ function PlayerDetailCard({ player }: { player: NbaPlayerAnalysis }) {
 
       {/* Stake / Melbet Barem & Oran Kontrol */}
       <div className="rounded-xl border border-cyan-500/30 bg-cyan-950/15 p-3.5">
+        {prop.extraLines && prop.extraLines.length > 0 && (
+          <div className="mb-3 border-b border-slate-800/80 pb-2.5">
+            <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-fuchsia-300">
+              1xBet Açık Ek Toplamlar (Tıkla & Hesapla)
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {prop.extraLines
+                .filter((ex) => {
+                  const o = ex.overOdds ?? ex.underOdds;
+                  return o !== undefined && o >= 1.15 && o <= 4.5;
+                })
+                .slice(0, 12)
+                .map((ex, idx) => {
+                  const isMs = ex.milestone !== undefined;
+                  const dir: "over" | "under" = isMs || ex.overOdds ? "over" : "under";
+                  const odds = dir === "over" ? ex.overOdds : ex.underOdds;
+                  const active = customLine === ex.line && customDir === dir;
+                  return (
+                    <button
+                      key={`${ex.line}-${ex.milestone ?? "alt"}-${idx}`}
+                      type="button"
+                      onClick={() => {
+                        setCustomLine(ex.line);
+                        setCustomDir(dir);
+                        if (odds) setSiteOddsText(String(odds));
+                      }}
+                      className={`rounded-lg border px-2 py-1 text-[11px] font-bold transition ${
+                        active
+                          ? "border-fuchsia-400 bg-fuchsia-500 text-slate-950"
+                          : "border-fuchsia-500/30 bg-fuchsia-500/10 text-fuchsia-200 hover:bg-fuchsia-500/20"
+                      }`}
+                    >
+                      {isMs ? `${ex.milestone}+` : `${fmtLine(ex.line)} ${dir === "over" ? "Üst" : "Alt"}`}
+                      {odds ? ` @${odds.toFixed(2)}` : ""}
+                    </button>
+                  );
+                })}
+            </div>
+          </div>
+        )}
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="font-bold text-cyan-300">
             Barem & Oran Kontrol {prop.isRealLine ? `(${prop.bookmaker} canlı baremi)` : "(Stake / Melbet baremini ayarla)"}
@@ -443,6 +490,7 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
   const [gameTab, setGameTab] = useState<"picks" | "players" | "injuries" | "style">("picks");
   const [statFilter, setStatFilter] = useState<"all" | NbaStatKey>("all");
   const [sideFilter, setSideFilter] = useState<"all" | "over" | "under">("all");
+  const [lineTypeFilter, setLineTypeFilter] = useState<"all" | "main" | "extra">("all");
   const [onlyHighStake, setOnlyHighStake] = useState(false);
   const [loadingGame, setLoadingGame] = useState(false);
 
@@ -452,6 +500,7 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
   const [loadingDaily, setLoadingDaily] = useState(false);
   const [dailyStat, setDailyStat] = useState<"all" | NbaStatKey>("all");
   const [dailyDir, setDailyDir] = useState<"all" | "over" | "under">("all");
+  const [dailyLineType, setDailyLineType] = useState<"all" | "main" | "extra">("all");
   const [dailyOnlyHigh, setDailyOnlyHigh] = useState(false);
 
   const loadStatus = useCallback(async () => {
@@ -469,7 +518,7 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
 
   const loadDaily = useCallback(
     async (withOdds = true, force = false) => {
-      const cacheKey = `tactiq_basket_live_v3:${league}`;
+      const cacheKey = `tactiq_basket_live_v4:${league}`;
       if (withOdds && !force) {
         const cached = readBrowserCache<NbaPicksResponse>(cacheKey);
         if (cached && cached.data.allPicks?.length > 0) {
@@ -531,7 +580,7 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
 
   const openGame = async (gameId: number, fetchOdds = false, missingIds?: number[], force = false) => {
     setSelectedGameId(gameId);
-    const gCacheKey = `tactiq_basket_game_v3:${league}:${gameId}`;
+    const gCacheKey = `tactiq_basket_game_v4:${league}:${gameId}`;
     if (!fetchOdds && !force && missingIds === undefined) {
       const cached = readBrowserCache<
         NbaGameAnalysis & { remainingCredits?: number | null; oddsError?: string | null }
@@ -854,7 +903,9 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                   .filter(
                     (tp) =>
                       (statFilter === "all" || tp.prop.stat === statFilter) &&
-                      (sideFilter === "all" || tp.prop.bestSide === sideFilter)
+                      (sideFilter === "all" || tp.prop.bestSide === sideFilter) &&
+                      (lineTypeFilter === "all" ||
+                        (lineTypeFilter === "extra" ? Boolean(tp.prop.isExtra) : !tp.prop.isExtra))
                   )
                   .map((tp) => {
                     const isB2B =
@@ -914,6 +965,28 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                         {f.label}
                       </button>
                     ))}
+                    <div className="inline-flex rounded-full border border-slate-800 bg-slate-950 p-0.5 text-[11px]">
+                      {(
+                        [
+                          { id: "all", label: "Ana+Ek" },
+                          { id: "main", label: "Ana Toplam" },
+                          { id: "extra", label: "Ek Toplam (…+)" },
+                        ] as const
+                      ).map((lt) => (
+                        <button
+                          key={lt.id}
+                          type="button"
+                          onClick={() => setLineTypeFilter(lt.id)}
+                          className={`rounded-full px-2.5 py-0.5 font-semibold transition ${
+                            lineTypeFilter === lt.id
+                              ? "bg-fuchsia-500 text-slate-950"
+                              : "text-slate-400 hover:text-white"
+                          }`}
+                        >
+                          {lt.label}
+                        </button>
+                      ))}
+                    </div>
                     <div className="ml-auto inline-flex rounded-full border border-slate-800 bg-slate-950 p-0.5 text-[11px]">
                       {(
                         [
@@ -946,7 +1019,7 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                         const pr = tp.prop;
                         return (
                           <button
-                            key={`${tp.playerId}-${pr.stat}`}
+                            key={`${tp.playerId}-${pr.stat}-${pr.line}-${pr.bestSide}-${pr.isExtra ? "ex" : "m"}`}
                             type="button"
                             onClick={() => {
                               setSelectedPlayerId(tp.playerId);
@@ -958,9 +1031,16 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                               <span className="font-bold text-orange-300">
                                 #{idx + 1} • {tp.teamAbbr} ({tp.pos})
                               </span>
-                              <span className={`rounded-full border px-2 py-0.5 font-extrabold ${stake.badgeClass}`}>
-                                {stake.label}
-                              </span>
+                              <div className="flex flex-wrap items-center gap-1">
+                                {pr.isExtra && (
+                                  <span className="rounded-full border border-fuchsia-500/40 bg-fuchsia-500/15 px-2 py-0.5 font-extrabold text-fuchsia-300">
+                                    Ek Toplam
+                                  </span>
+                                )}
+                                <span className={`rounded-full border px-2 py-0.5 font-extrabold ${stake.badgeClass}`}>
+                                  {stake.label}
+                                </span>
+                              </div>
                             </div>
                             <div className="mt-1.5 flex items-baseline justify-between gap-2">
                               <span className="text-sm font-extrabold text-white">{tp.playerName}</span>
@@ -970,8 +1050,14 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                               </span>
                             </div>
                             <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
-                              <span className="rounded-lg border border-orange-500/30 bg-orange-500/15 px-2 py-0.5 text-xs font-bold text-orange-200">
-                                {pr.statLabel} {fmtLine(pr.line)} {pr.bestSide === "over" ? "Üst" : "Alt"}
+                              <span
+                                className={`rounded-lg border px-2 py-0.5 text-xs font-bold ${
+                                  pr.isExtra
+                                    ? "border-fuchsia-500/40 bg-fuchsia-500/15 text-fuchsia-200"
+                                    : "border-orange-500/30 bg-orange-500/15 text-orange-200"
+                                }`}
+                              >
+                                {fmtPropLabel(pr)}
                               </span>
                               <span className="text-xs font-bold text-white">
                                 {pr.bestOdds ? `${pr.bestOdds.toFixed(2)} (${pr.bookmaker})` : `Adil ${pr.fairOdds.toFixed(2)}`}
@@ -1196,7 +1282,9 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                   const filteredPool = (daily?.allPicks ?? []).filter(
                     (x) =>
                       (dailyStat === "all" || x.prop.stat === dailyStat) &&
-                      (dailyDir === "all" || x.prop.bestSide === dailyDir)
+                      (dailyDir === "all" || x.prop.bestSide === dailyDir) &&
+                      (dailyLineType === "all" ||
+                        (dailyLineType === "extra" ? Boolean(x.prop.isExtra) : !x.prop.isExtra))
                   );
                   const highCount = filteredPool.filter(
                     (x) =>
@@ -1246,6 +1334,28 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                       {f.label}
                     </button>
                   ))}
+                  <div className="inline-flex rounded-full border border-slate-800 bg-slate-950 p-0.5 text-[11px]">
+                    {(
+                      [
+                        { id: "all", label: "Ana+Ek" },
+                        { id: "main", label: "Ana Toplam" },
+                        { id: "extra", label: "Ek Toplam (…+)" },
+                      ] as const
+                    ).map((lt) => (
+                      <button
+                        key={lt.id}
+                        type="button"
+                        onClick={() => setDailyLineType(lt.id)}
+                        className={`rounded-full px-2.5 py-0.5 font-semibold transition ${
+                          dailyLineType === lt.id
+                            ? "bg-fuchsia-500 text-slate-950"
+                            : "text-slate-400 hover:text-white"
+                        }`}
+                      >
+                        {lt.label}
+                      </button>
+                    ))}
+                  </div>
                   <div className="ml-auto inline-flex rounded-full border border-slate-800 bg-slate-950 p-0.5 text-[11px]">
                     {(
                       [
@@ -1301,7 +1411,9 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                 const filteredPool = daily.allPicks.filter(
                   (x) =>
                     (dailyStat === "all" || x.prop.stat === dailyStat) &&
-                    (dailyDir === "all" || x.prop.bestSide === dailyDir)
+                    (dailyDir === "all" || x.prop.bestSide === dailyDir) &&
+                    (dailyLineType === "all" ||
+                      (dailyLineType === "extra" ? Boolean(x.prop.isExtra) : !x.prop.isExtra))
                 );
 
                 // Filtrelenen havuzdan 4'lü kuponu anlık oluştur (her maçtan #1 sağlıklı tercih)
@@ -1381,7 +1493,7 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                         });
                         return (
                           <div
-                            key={`${item.gameId}-${item.playerId}-${pr.stat}`}
+                            key={`${item.gameId}-${item.playerId}-${pr.stat}-${pr.line}-${pr.bestSide}-${pr.isExtra ? "ex" : "m"}`}
                             className={`flex flex-col gap-2 rounded-xl border bg-slate-950/75 p-3.5 sm:flex-row sm:items-center sm:justify-between ${stake.borderClass}`}
                           >
                             <div className="flex-1 min-w-0">
@@ -1390,6 +1502,11 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                                   <strong className="text-orange-400">#{i + 1}</strong> • {item.matchLabel} •{" "}
                                   {item.teamAbbr} ({item.pos})
                                 </span>
+                                {pr.isExtra && (
+                                  <span className="rounded-full border border-fuchsia-500/40 bg-fuchsia-500/15 px-2 py-0.5 font-extrabold text-fuchsia-300">
+                                    Ek Toplam
+                                  </span>
+                                )}
                                 <span className={`rounded-full border px-2 py-0.5 font-extrabold ${stake.badgeClass}`}>
                                   {stake.label}
                                 </span>
@@ -1398,8 +1515,14 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
                                 {item.playerName}
                               </div>
                               <div className="mt-1 flex flex-wrap items-center gap-2">
-                                <span className="rounded-lg border border-orange-500/30 bg-orange-500/15 px-2.5 py-0.5 text-xs font-extrabold text-orange-200">
-                                  {pr.statLabel} {fmtLine(pr.line)} {pr.bestSide === "over" ? "Üst" : "Alt"}
+                                <span
+                                  className={`rounded-lg border px-2.5 py-0.5 text-xs font-extrabold ${
+                                    pr.isExtra
+                                      ? "border-fuchsia-500/40 bg-fuchsia-500/15 text-fuchsia-200"
+                                      : "border-orange-500/30 bg-orange-500/15 text-orange-200"
+                                  }`}
+                                >
+                                  {fmtPropLabel(pr)}
                                 </span>
                                 <span className="text-xs text-slate-300">
                                   Proj: <strong className="text-white">{pr.projected}</strong>

@@ -9,6 +9,7 @@ import {
 import { NbaGamePropsResult, normNbaName } from "./odds";
 import {
   BasketLeague,
+  NbaAltPropLine,
   NbaGameAnalysis,
   NbaInjuryEntry,
   NbaPlayerAnalysis,
@@ -246,6 +247,7 @@ export function analyzeNbaGame(
   const minMinutesThreshold = league === "euroleague" ? 11 : 14;
 
   const allPlayers: NbaPlayerAnalysis[] = [];
+  const extraTopPicks: NbaGameAnalysis["topPicks"] = [];
 
   const processSide = (
     team: NbaTeamAgg,
@@ -332,103 +334,172 @@ export function analyzeNbaGame(
         // Gerçek bürolar (1xBet/Melbet/Stake) ana baremi sağa çarpık dağılımın medyanına (ort - 0.25) koyar
         const marketAnchor = 0.65 * seasonAvg + 0.35 * l5Avg;
         const estLine = Math.max(0.5, Math.floor(marketAnchor - 0.25) + 0.5);
-        const line = realProp ? realProp.line : estLine;
 
-        const pOver = overProbability(projected, sd, line);
-        const pUnder = 1 - pOver;
+        const buildEval = (spec: {
+          line: number;
+          overOdds?: number;
+          underOdds?: number;
+          bookmaker?: string;
+          isRealLine: boolean;
+          isExtra?: boolean;
+          milestone?: number;
+          extraLines?: NbaAltPropLine[];
+        }): NbaPropEvaluation => {
+          const line = spec.line;
+          const pOver = overProbability(projected, sd, line);
+          const pUnder = 1 - pOver;
 
-        const bestSide: "over" | "under" = pOver >= pUnder ? "over" : "under";
-        const bestProb = bestSide === "over" ? pOver : pUnder;
-        const bestOdds = bestSide === "over" ? realProp?.overOdds : realProp?.underOdds;
-        const fairOdds = r2(1 / bestProb);
-        const valueEdge =
-          bestOdds && bestOdds > 1.01 ? r1(bestProb * 100 - 100 / bestOdds) : undefined;
+          // "X veya daha fazla" (milestone) bahisleri yalnızca Üst yönünde oynanabilir
+          let bestSide: "over" | "under";
+          if (spec.milestone !== undefined || (spec.overOdds && !spec.underOdds)) {
+            bestSide = "over";
+          } else if (spec.underOdds && !spec.overOdds) {
+            bestSide = "under";
+          } else {
+            bestSide = pOver >= pUnder ? "over" : "under";
+          }
 
-        const hitCheck = (v: number) => (bestSide === "over" ? v > line : v < line);
-        const l5Hit = l5Vals.filter(hitCheck).length;
-        const seasonHit = vals.filter(hitCheck).length;
-        const simHit = topSimLogs.filter((x) => hitCheck(logStatVal(x.log, stat))).length;
+          const bestProb = bestSide === "over" ? pOver : pUnder;
+          const bestOdds = bestSide === "over" ? spec.overOdds : spec.underOdds;
+          const fairOdds = r2(1 / bestProb);
+          const valueEdge =
+            bestOdds && bestOdds > 1.01 ? r1(bestProb * 100 - 100 / bestOdds) : undefined;
 
-        const l5Rate = l5Vals.length ? l5Hit / l5Vals.length : bestProb;
-        const simRate = topSimLogs.length ? simHit / topSimLogs.length : bestProb;
+          const hitCheck = (v: number) => (bestSide === "over" ? v > line : v < line);
+          const l5Hit = l5Vals.filter(hitCheck).length;
+          const seasonHit = vals.filter(hitCheck).length;
+          const simHit = topSimLogs.filter((x) => hitCheck(logStatVal(x.log, stat))).length;
 
-        // Son 5 maç + model olasılığı + benzer rakipler (Son 10 kullanılmaz)
-        let conf = 100 * (0.5 * bestProb + 0.33 * l5Rate + 0.17 * simRate);
-        if (valueEdge !== undefined && valueEdge > 0) conf += Math.min(5, valueEdge * 0.4);
-        if (realProp) conf += 2;
-        if (isMissing) conf = 0;
+          const l5Rate = l5Vals.length ? l5Hit / l5Vals.length : bestProb;
+          const simRate = topSimLogs.length ? simHit / topSimLogs.length : bestProb;
 
-        const factors: string[] = [];
-        if (dvpFactor >= 1.04) {
-          factors.push(
-            `${opp.abbr} savunması ${p.pos} mevkisine lig ortalamasından %${Math.round((dvpFactor - 1) * 100)} fazla ${STAT_LABELS[stat].toLowerCase()} veriyor (DvP).`
-          );
-        } else if (dvpFactor <= 0.96) {
-          factors.push(
-            `${opp.abbr} savunması ${p.pos} mevkisini iyi kilitliyor (%${Math.round((1 - dvpFactor) * 100)} daha az ${STAT_LABELS[stat].toLowerCase()}).`
-          );
-        }
-        if (h2hValues.length > 0) {
-          factors.push(
-            `Bu sezon ${opp.abbr} karşısında (${h2hValues.length} maç): ${h2hValues.join(", ")} (ort. ${h2hAvg}).`
-          );
-        }
-        if (paceFactor >= 1.025) {
-          factors.push(`Yüksek tempo maçı (Beklenen Pace ${r1(expectedMatchPace)} vs takım ort. ${team.pace}).`);
-        } else if (paceFactor <= 0.975) {
-          factors.push(`Yavaş tempo maçı (Beklenen Pace ${r1(expectedMatchPace)}).`);
-        }
-        if (similarAvg !== null && topSimLogs.length >= 2) {
-          factors.push(
-            `${opp.abbr} tarzı benzer rakiplere karşı ${topSimLogs.length} maçta ort. ${r1(similarAvg)} (${simHit}/${topSimLogs.length} ${bestSide === "over" ? "Üst" : "Alt"}).`
-          );
-        }
-        if (usageBoost > 1.03) {
-          factors.push(
-            `Takımdaki eksikler (${missingRoster.map((m) => m.name.split(" ").pop()).join(", ")}) nedeniyle +${Math.round((usageBoost - 1) * 100)}% kullanım artışı.`
-          );
-        }
-        if (b2b) factors.push("Back-to-Back (dün de maç oynadı — yorgunluk etkisi).");
-        if (blowoutFactor < 0.96) factors.push(`Yüksek fark (Blowout) riski (Handikap ${spread}): son çeyrekte dinlendirilebilir.`);
+          // Son 5 maç + model olasılığı + benzer rakipler (Son 10 kullanılmaz)
+          let conf = 100 * (0.5 * bestProb + 0.33 * l5Rate + 0.17 * simRate);
+          if (valueEdge !== undefined && valueEdge > 0) conf += Math.min(5, valueEdge * 0.4);
+          if (spec.isRealLine) conf += 2;
+          if (isMissing) conf = 0;
 
-        return {
-          stat,
-          statLabel: STAT_LABELS[stat],
-          projected: r1(projected),
-          seasonAvg: r1(seasonAvg),
-          l5Avg: r1(l5Avg),
-          l10Avg: r1(l5Avg),
-          similarAvg: similarAvg !== null ? r1(similarAvg) : null,
-          homeAvg,
-          awayAvg,
-          h2hValues,
-          h2hAvg,
-          stdDev: r2(sd),
-          line,
-          isRealLine: Boolean(realProp),
-          bookmaker: realProp?.bookmaker,
+          const factors: string[] = [];
+          if (dvpFactor >= 1.04) {
+            factors.push(
+              `${opp.abbr} savunması ${p.pos} mevkisine lig ortalamasından %${Math.round((dvpFactor - 1) * 100)} fazla ${STAT_LABELS[stat].toLowerCase()} veriyor (DvP).`
+            );
+          } else if (dvpFactor <= 0.96) {
+            factors.push(
+              `${opp.abbr} savunması ${p.pos} mevkisini iyi kilitliyor (%${Math.round((1 - dvpFactor) * 100)} daha az ${STAT_LABELS[stat].toLowerCase()}).`
+            );
+          }
+          if (h2hValues.length > 0) {
+            factors.push(
+              `Bu sezon ${opp.abbr} karşısında (${h2hValues.length} maç): ${h2hValues.join(", ")} (ort. ${h2hAvg}).`
+            );
+          }
+          if (paceFactor >= 1.025) {
+            factors.push(`Yüksek tempo maçı (Beklenen Pace ${r1(expectedMatchPace)} vs takım ort. ${team.pace}).`);
+          } else if (paceFactor <= 0.975) {
+            factors.push(`Yavaş tempo maçı (Beklenen Pace ${r1(expectedMatchPace)}).`);
+          }
+          if (similarAvg !== null && topSimLogs.length >= 2) {
+            factors.push(
+              `${opp.abbr} tarzı benzer rakiplere karşı ${topSimLogs.length} maçta ort. ${r1(similarAvg)} (${simHit}/${topSimLogs.length} ${bestSide === "over" ? "Üst" : "Alt"}).`
+            );
+          }
+          if (usageBoost > 1.03) {
+            factors.push(
+              `Takımdaki eksikler (${missingRoster.map((m) => m.name.split(" ").pop()).join(", ")}) nedeniyle +${Math.round((usageBoost - 1) * 100)}% kullanım artışı.`
+            );
+          }
+          if (b2b) factors.push("Back-to-Back (dün de maç oynadı — yorgunluk etkisi).");
+          if (blowoutFactor < 0.96) factors.push(`Yüksek fark (Blowout) riski (Handikap ${spread}): son çeyrekte dinlendirilebilir.`);
+
+          return {
+            stat,
+            statLabel: STAT_LABELS[stat],
+            projected: r1(projected),
+            seasonAvg: r1(seasonAvg),
+            l5Avg: r1(l5Avg),
+            l10Avg: r1(l5Avg),
+            similarAvg: similarAvg !== null ? r1(similarAvg) : null,
+            homeAvg,
+            awayAvg,
+            h2hValues,
+            h2hAvg,
+            stdDev: r2(sd),
+            line,
+            isRealLine: spec.isRealLine,
+            isExtra: spec.isExtra,
+            milestone: spec.milestone,
+            extraLines: spec.extraLines,
+            bookmaker: spec.bookmaker,
+            overOdds: spec.overOdds,
+            underOdds: spec.underOdds,
+            overProb: r1(pOver * 100),
+            underProb: r1(pUnder * 100),
+            bestSide,
+            bestProb: r1(bestProb * 100),
+            bestOdds,
+            fairOdds,
+            valueEdge,
+            confidence: Math.max(0, Math.min(98, Math.round(conf))),
+            hits: {
+              l5: { hit: l5Hit, total: l5Vals.length },
+              l10: { hit: l5Hit, total: l5Vals.length },
+              season: { hit: seasonHit, total: vals.length },
+              similar: { hit: simHit, total: topSimLogs.length },
+            },
+            l5Values: recent5.map((l) => {
+              const v = logStatVal(l, stat);
+              return { val: v, opp: l.oppAbbr, min: Math.round(l.min), hit: hitCheck(v) };
+            }),
+            factors,
+          };
+        };
+
+        const primaryEval = buildEval({
+          line: realProp ? realProp.line : estLine,
           overOdds: realProp?.overOdds,
           underOdds: realProp?.underOdds,
-          overProb: r1(pOver * 100),
-          underProb: r1(pUnder * 100),
-          bestSide,
-          bestProb: r1(bestProb * 100),
-          bestOdds,
-          fairOdds,
-          valueEdge,
-          confidence: Math.max(0, Math.min(98, Math.round(conf))),
-          hits: {
-            l5: { hit: l5Hit, total: l5Vals.length },
-            l10: { hit: l5Hit, total: l5Vals.length },
-            season: { hit: seasonHit, total: vals.length },
-            similar: { hit: simHit, total: topSimLogs.length },
-          },
-          l5Values: recent5.map((l) => {
-            const v = logStatVal(l, stat);
-            return { val: v, opp: l.oppAbbr, min: Math.round(l.min), hit: hitCheck(v) };
-          }),
-          factors,
-        };
+          bookmaker: realProp?.bookmaker,
+          isRealLine: Boolean(realProp),
+          isExtra: realProp?.isExtra,
+          milestone: realProp?.milestone,
+          extraLines: realProp?.extraLines,
+        });
+
+        // 1xBet Ek Toplamlar ("… veya daha fazla" + alternatif alt/üst) içinden en güçlü oynanabilir fırsatı da yakala
+        if (!isMissing && !injStatus && realProp?.extraLines && realProp.extraLines.length > 0) {
+          let bestExtra: NbaPropEvaluation | null = null;
+          for (const ex of realProp.extraLines) {
+            const ev = buildEval({
+              line: ex.line,
+              overOdds: ex.overOdds,
+              underOdds: ex.underOdds,
+              bookmaker: ex.bookmaker ?? "1xBet Ek",
+              isRealLine: true,
+              isExtra: true,
+              milestone: ex.milestone,
+            });
+            // Ana baremle birebir aynı çizgi+yön ise tekrar ekleme
+            if (ev.line === primaryEval.line && ev.bestSide === primaryEval.bestSide) continue;
+            // Oynanabilir 1.45 - 2.35 oran bandı ve anlamlı güven/değer
+            if (!ev.bestOdds || ev.bestOdds < 1.45 || ev.bestOdds > 2.35) continue;
+            if (ev.bestProb < 56) continue;
+            if (!bestExtra || ev.confidence > bestExtra.confidence) {
+              bestExtra = ev;
+            }
+          }
+          if (bestExtra) {
+            extraTopPicks.push({
+              playerId: p.id,
+              playerName: p.name,
+              teamAbbr: team.abbr,
+              pos: p.pos,
+              prop: bestExtra,
+            });
+          }
+        }
+
+        return primaryEval;
       };
 
       const evalSingleStat = (stat: "pts" | "reb" | "ast" | "tpm"): NbaPropEvaluation => {
@@ -609,6 +680,9 @@ export function analyzeNbaGame(
       });
     }
   }
+  for (const ep of extraTopPicks) {
+    topPicks.push(ep);
+  }
   topPicks.sort((a, b) => b.prop.confidence - a.prop.confidence);
 
   return {
@@ -627,7 +701,7 @@ export function analyzeNbaGame(
     oddsSource: propsData?.source ?? null,
     hasRealProps: Boolean(propsData && propsData.byPlayer.size > 0),
     players: allPlayers.sort((a, b) => b.avgMin - a.avgMin),
-    topPicks: topPicks.slice(0, 40),
+    topPicks: topPicks.slice(0, 80),
     missingPlayerIds: [...missingSet],
     generatedAt: new Date().toISOString(),
   };

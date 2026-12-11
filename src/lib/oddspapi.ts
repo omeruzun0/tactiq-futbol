@@ -4,7 +4,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { loadConfig } from "./football/store";
 import { MatchOdds } from "./football/types";
-import { BasketLeague, NbaPropLine, NbaStatKey } from "./nba/types";
+import { BasketLeague, NbaAltPropLine, NbaPropLine, NbaStatKey } from "./nba/types";
 
 const BASE = "https://api.oddspapi.io/v4";
 export const ODDSPAPI_TTL_MS = 12 * 60 * 60 * 1000; // 12 saat (aylık 250 kotayı tüm ay rahatça korur)
@@ -46,11 +46,28 @@ const BASKET_MARKET_TYPE_MAP: Record<string, NbaStatKey> = {
   "playertotals-assreb": "ra",
 };
 
+const BASKET_MILESTONE_TYPE_MAP: Record<string, NbaStatKey> = {
+  "players-points": "pts",
+  "players-rebounds": "reb",
+  "players-assists": "ast",
+  "players-3pointers": "tpm",
+  "players-ptsassreb": "pra",
+  "players-ptsreb": "pr",
+  "players-ptsass": "pa",
+  "players-assreb": "ra",
+};
+
 interface BasketMarketMeta {
   stat: NbaStatKey;
   line: number;
   overId: string;
   underId: string;
+}
+
+interface BasketMilestoneMeta {
+  stat: NbaStatKey;
+  /** outcomeId -> tam sayı eşik ("3+" -> 3) */
+  outcomes: Record<string, number>;
 }
 
 interface SoccerMarketMeta {
@@ -62,6 +79,7 @@ interface SoccerMarketMeta {
 
 interface MarketDict {
   basket: Map<string, BasketMarketMeta>;
+  milestones: Map<string, BasketMilestoneMeta>;
   soccer: Map<string, SoccerMarketMeta>;
 }
 
@@ -209,6 +227,17 @@ async function getMarketDict(apiKey: string): Promise<{ dict: MarketDict | null;
           underId: String(tuple[3]),
         });
       }
+      const milestones = new Map<string, BasketMilestoneMeta>();
+      for (const [id, tuple] of Object.entries<any>(parsed.milestones || {})) {
+        const outs: Record<string, number> = {};
+        for (const [oid, val] of Object.entries<any>(tuple[1] || {})) {
+          const n = Number(val);
+          if (Number.isFinite(n) && n >= 1) outs[oid] = n;
+        }
+        if (Object.keys(outs).length > 0) {
+          milestones.set(id, { stat: tuple[0] as NbaStatKey, outcomes: outs });
+        }
+      }
       const soccer = new Map<string, SoccerMarketMeta>();
       for (const [id, tuple] of Object.entries<any>(parsed.soccer || {})) {
         soccer.set(id, {
@@ -218,7 +247,7 @@ async function getMarketDict(apiKey: string): Promise<{ dict: MarketDict | null;
           outcomes: tuple[3] || {},
         });
       }
-      g.__opMarkets = { basket, soccer };
+      g.__opMarkets = { basket, milestones, soccer };
       return { dict: g.__opMarkets };
     }
   } catch {
@@ -238,6 +267,7 @@ async function getMarketDict(apiKey: string): Promise<{ dict: MarketDict | null;
   const raw = await res.json();
   const arr: any[] = Array.isArray(raw) ? raw : Object.values(raw || {});
   const basket = new Map<string, BasketMarketMeta>();
+  const milestones = new Map<string, BasketMilestoneMeta>();
   const soccer = new Map<string, SoccerMarketMeta>();
 
   for (const m of arr) {
@@ -251,6 +281,15 @@ async function getMarketDict(apiKey: string): Promise<{ dict: MarketDict | null;
         if (ov && un) {
           basket.set(id, { stat, line, overId: String(ov.outcomeId), underId: String(un.outcomeId) });
         }
+      }
+      const mStat = BASKET_MILESTONE_TYPE_MAP[String(m.marketType || "")];
+      if (mStat && Array.isArray(m.outcomes)) {
+        const outs: Record<string, number> = {};
+        for (const o of m.outcomes) {
+          const mm = String(o.outcomeName || "").trim().match(/^(\d+)\+$/);
+          if (mm && Number(mm[1]) >= 1) outs[String(o.outcomeId)] = Number(mm[1]);
+        }
+        if (Object.keys(outs).length > 0) milestones.set(id, { stat: mStat, outcomes: outs });
       }
     } else if (m.sportId === 10 && !m.playerProp) {
       const name = String(m.marketName || "");
@@ -284,7 +323,7 @@ async function getMarketDict(apiKey: string): Promise<{ dict: MarketDict | null;
     }
   }
 
-  g.__opMarkets = { basket, soccer };
+  g.__opMarkets = { basket, milestones, soccer };
   return { dict: g.__opMarkets };
 }
 
@@ -293,64 +332,162 @@ function parseBasketMarkets(
   dict: MarketDict,
   fetchedAt: number
 ): OddsPapiBasketResult {
-  const candidates = new Map<
+  // 1) Standart Alt/Üst + Alternatif Alt/Üst çizgileri (playertotals-*)
+  const totalsByKey = new Map<
     string,
     Array<{ stat: NbaStatKey; line: number; over?: number; under?: number; mainLine: boolean }>
   >();
 
+  // 2) "X veya daha fazla" Ek Toplam eşik bahisleri (players-*: 3+ Asist, 5+ Ribaund, 10+ Sayı...)
+  const milestonesByKey = new Map<
+    string,
+    Array<{ stat: NbaStatKey; threshold: number; line: number; overOdds: number }>
+  >();
+
   for (const [mId, mObj] of Object.entries(markets)) {
+    if (!mObj?.outcomes) continue;
+
     const meta = dict.basket.get(mId);
-    if (!meta || !mObj?.outcomes) continue;
-    const ovPlayers: Record<string, any> = mObj.outcomes[meta.overId]?.players || {};
-    const unPlayers: Record<string, any> = mObj.outcomes[meta.underId]?.players || {};
+    if (meta) {
+      const ovPlayers: Record<string, any> = mObj.outcomes[meta.overId]?.players || {};
+      const unPlayers: Record<string, any> = mObj.outcomes[meta.underId]?.players || {};
 
-    const allPids = new Set([...Object.keys(ovPlayers), ...Object.keys(unPlayers)]);
-    for (const pid of allPids) {
-      const op = ovPlayers[pid];
-      const up = unPlayers[pid];
-      const rawName = op?.playerName || up?.playerName;
-      if (!rawName) continue;
-      const over = op?.active !== false && Number(op?.price) > 1.01 ? Number(op.price) : undefined;
-      const under = up?.active !== false && Number(up?.price) > 1.01 ? Number(up.price) : undefined;
-      if (!over && !under) continue;
+      const allPids = new Set([...Object.keys(ovPlayers), ...Object.keys(unPlayers)]);
+      for (const pid of allPids) {
+        const op = ovPlayers[pid];
+        const up = unPlayers[pid];
+        const rawName = op?.playerName || up?.playerName;
+        if (!rawName) continue;
+        const over = op?.active !== false && Number(op?.price) > 1.01 ? Number(op.price) : undefined;
+        const under = up?.active !== false && Number(up?.price) > 1.01 ? Number(up.price) : undefined;
+        if (!over && !under) continue;
 
-      const normP = flipPlayerName(rawName);
-      const key = `${normP}::${meta.stat}`;
-      const listForKey = candidates.get(key) ?? [];
-      listForKey.push({
-        stat: meta.stat,
-        line: meta.line,
-        over: over ? Math.round(over * 100) / 100 : undefined,
-        under: under ? Math.round(under * 100) / 100 : undefined,
-        mainLine: Boolean(op?.mainLine || up?.mainLine),
-      });
-      candidates.set(key, listForKey);
+        const normP = flipPlayerName(rawName);
+        const key = `${normP}::${meta.stat}`;
+        const listForKey = totalsByKey.get(key) ?? [];
+        listForKey.push({
+          stat: meta.stat,
+          line: meta.line,
+          over: over ? Math.round(over * 100) / 100 : undefined,
+          under: under ? Math.round(under * 100) / 100 : undefined,
+          mainLine: Boolean(op?.mainLine || up?.mainLine),
+        });
+        totalsByKey.set(key, listForKey);
+      }
+      continue;
+    }
+
+    const msMeta = dict.milestones.get(mId);
+    if (msMeta) {
+      for (const [oId, oObj] of Object.entries<any>(mObj.outcomes)) {
+        const threshold = msMeta.outcomes[oId];
+        if (!threshold || !oObj?.players) continue;
+        for (const pObj of Object.values<any>(oObj.players)) {
+          if (pObj?.active === false || !pObj?.playerName) continue;
+          const price = Number(pObj.price);
+          if (!Number.isFinite(price) || price <= 1.02) continue;
+          const normP = flipPlayerName(pObj.playerName);
+          const key = `${normP}::${msMeta.stat}`;
+          const listForKey = milestonesByKey.get(key) ?? [];
+          listForKey.push({
+            stat: msMeta.stat,
+            threshold,
+            line: threshold - 0.5, // "3 veya daha fazla" = 2.5 Üst
+            overOdds: Math.round(price * 100) / 100,
+          });
+          milestonesByKey.set(key, listForKey);
+        }
+      }
     }
   }
 
+  const allKeys = new Set([...totalsByKey.keys(), ...milestonesByKey.keys()]);
   const byPlayer = new Map<string, Partial<Record<NbaStatKey, NbaPropLine>>>();
-  for (const [key, listForKey] of candidates) {
+
+  for (const key of allKeys) {
     const [normP, stat] = key.split("::") as [string, NbaStatKey];
-    listForKey.sort((a, b) => {
-      if (a.mainLine !== b.mainLine) return a.mainLine ? -1 : 1;
-      const aBoth = a.over && a.under ? 0 : 1;
-      const bBoth = b.over && b.under ? 0 : 1;
-      if (aBoth !== bBoth) return aBoth - bBoth;
-      const diffA = a.over && a.under ? Math.abs(a.over - a.under) : Math.abs((a.over ?? a.under ?? 3) - 1.85);
-      const diffB = b.over && b.under ? Math.abs(b.over - b.under) : Math.abs((b.over ?? b.under ?? 3) - 1.85);
-      return diffA - diffB;
-    });
-    const best = listForKey[0];
+    const totals = totalsByKey.get(key) ?? [];
+    const msList = milestonesByKey.get(key) ?? [];
+
+    const extraLines: NbaAltPropLine[] = [];
+    const seenExtra = new Set<string>();
+
+    let primary: NbaPropLine | undefined;
+
+    if (totals.length > 0) {
+      totals.sort((a, b) => {
+        if (a.mainLine !== b.mainLine) return a.mainLine ? -1 : 1;
+        const aBoth = a.over && a.under ? 0 : 1;
+        const bBoth = b.over && b.under ? 0 : 1;
+        if (aBoth !== bBoth) return aBoth - bBoth;
+        const diffA = a.over && a.under ? Math.abs(a.over - a.under) : Math.abs((a.over ?? a.under ?? 3) - 1.85);
+        const diffB = b.over && b.under ? Math.abs(b.over - b.under) : Math.abs((b.over ?? b.under ?? 3) - 1.85);
+        return diffA - diffB;
+      });
+      const best = totals[0];
+      primary = {
+        stat,
+        line: best.line,
+        overOdds: best.over,
+        underOdds: best.under,
+        bookmaker: "1xBet",
+        isRealLine: true,
+      };
+      for (const alt of totals.slice(1)) {
+        const dk = `alt:${alt.line}`;
+        if (seenExtra.has(dk)) continue;
+        seenExtra.add(dk);
+        extraLines.push({
+          stat,
+          line: alt.line,
+          overOdds: alt.over,
+          underOdds: alt.under,
+          bookmaker: "1xBet Ek",
+          isExtra: true,
+        });
+      }
+    }
+
+    msList.sort((a, b) => a.threshold - b.threshold);
+    for (const ms of msList) {
+      const dk = `ms:${ms.threshold}`;
+      if (seenExtra.has(dk)) continue;
+      seenExtra.add(dk);
+      extraLines.push({
+        stat,
+        line: ms.line,
+        milestone: ms.threshold,
+        overOdds: ms.overOdds,
+        bookmaker: "1xBet Ek",
+        isExtra: true,
+      });
+    }
+
+    if (!primary && msList.length > 0) {
+      const sortedByOdds = [...msList].sort(
+        (a, b) => Math.abs(a.overOdds - 1.75) - Math.abs(b.overOdds - 1.75)
+      );
+      const pick = sortedByOdds[0];
+      primary = {
+        stat,
+        line: pick.line,
+        milestone: pick.threshold,
+        overOdds: pick.overOdds,
+        bookmaker: "1xBet Ek",
+        isRealLine: true,
+        isExtra: true,
+      };
+    }
+
+    if (!primary) continue;
+    if (extraLines.length > 0) {
+      extraLines.sort((a, b) => a.line - b.line || (a.milestone ? -1 : 1));
+      primary.extraLines = extraLines;
+    }
+
     let entry = byPlayer.get(normP);
     if (!entry) byPlayer.set(normP, (entry = {}));
-    entry[stat] = {
-      stat,
-      line: best.line,
-      overOdds: best.over,
-      underOdds: best.under,
-      bookmaker: "1xBet",
-      isRealLine: true,
-    };
+    entry[stat] = primary;
   }
 
   return {
