@@ -1641,6 +1641,16 @@ function recordBasketGameToJournal(league: BasketLeague, d: NbaGameAnalysis, sav
                   Math.round(
                     couponLegs.reduce((acc, x) => acc * (x.prop.bestOdds ?? x.prop.fairOdds), 1) * 100
                   ) / 100;
+                const couponGameIds = new Set(couponLegs.map((x) => x.gameId));
+
+                // Her maçın en güvenilir #1 sağlıklı tercihi (aktif filtrelere göre, güven ↓)
+                const bestPerGame: NbaDailyPick[] = [];
+                const seenBestGames = new Set<number>();
+                for (const p of filteredPool) {
+                  if (seenBestGames.has(p.gameId)) continue;
+                  seenBestGames.add(p.gameId);
+                  bestPerGame.push(p);
+                }
 
                 const displayItems = dailyOnlyHigh
                   ? filteredPool.filter(
@@ -1769,6 +1779,127 @@ function recordBasketGameToJournal(league: BasketLeague, d: NbaGameAnalysis, sav
                     </div>
                     )}
                   </div>
+
+                  {/* Her Maçın En Güvenilir #1 Tercihi */}
+                  {!dailyOnlyHigh && bestPerGame.length > 0 && (
+                    <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 sm:p-5">
+                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                        <div className="flex items-center gap-2">
+                          <BarChart3 className="h-4 w-4 text-cyan-400" />
+                          <h3 className="text-sm font-extrabold text-white">
+                            Her Maçın En Güvenilir #1 {leagueTitle} Bahsi
+                          </h3>
+                          <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-cyan-300">
+                            {bestPerGame.length} maç
+                          </span>
+                        </div>
+                        <span className="text-[11px] text-slate-400">
+                          Güven puanına göre yüksekten küçüğe
+                        </span>
+                      </div>
+                      <div className="space-y-2">
+                        {bestPerGame.map((item, idx) => {
+                          const pr = item.prop;
+                          const inCoupon = couponGameIds.has(item.gameId);
+                          const stake = evalBasketStakeTier({
+                            league,
+                            prop: pr,
+                            blowoutRisk: item.blowoutRisk,
+                            isB2B: item.isB2B,
+                          });
+                          return (
+                            <div
+                              key={`best-${item.gameId}-${item.playerId}-${pr.stat}-${pr.line}-${pr.bestSide}`}
+                              className="flex flex-col gap-2 rounded-xl border border-slate-800/90 bg-slate-950/70 p-3 transition hover:border-cyan-500/40 sm:flex-row sm:items-center sm:justify-between"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
+                                  <span className="font-extrabold text-cyan-300">#{idx + 1}</span>
+                                  <span className="font-bold text-slate-200">{item.matchLabel}</span>
+                                  <span>
+                                    •{" "}
+                                    {new Date(item.date).toLocaleString("tr-TR", {
+                                      day: "2-digit",
+                                      month: "short",
+                                      hour: "2-digit",
+                                      minute: "2-digit",
+                                    })}
+                                  </span>
+                                  {inCoupon && (
+                                    <span className="rounded-full border border-orange-500/40 bg-orange-500/15 px-1.5 py-0.5 text-[9px] font-extrabold text-orange-300">
+                                      Kuponda
+                                    </span>
+                                  )}
+                                  {pr.isExtra && (
+                                    <span className="rounded-full border border-fuchsia-500/40 bg-fuchsia-500/15 px-1.5 py-0.5 text-[9px] font-extrabold text-fuchsia-300">
+                                      Ek Toplam
+                                    </span>
+                                  )}
+                                  <span className={`rounded-full border px-1.5 py-0.5 text-[9px] font-extrabold ${stake.badgeClass}`}>
+                                    {stake.shortLabel}
+                                  </span>
+                                </div>
+                                <div className="mt-1 flex flex-wrap items-center gap-2">
+                                  <span className="text-xs font-extrabold text-white">
+                                    {item.playerName}{" "}
+                                    <span className="font-normal text-slate-400">({item.teamAbbr})</span>
+                                  </span>
+                                  <span
+                                    className={`rounded-md border px-2 py-0.5 text-[11px] font-extrabold ${
+                                      pr.isExtra
+                                        ? "border-fuchsia-500/40 bg-fuchsia-500/15 text-fuchsia-200"
+                                        : "border-orange-500/30 bg-orange-500/15 text-orange-200"
+                                    }`}
+                                  >
+                                    {fmtPropLabel(pr)}
+                                  </span>
+                                </div>
+                                <div className="mt-1 flex flex-wrap items-center gap-2.5 text-[10px] text-slate-400">
+                                  <span>
+                                    Proj: <strong className="text-slate-200">{pr.projected}</strong>
+                                  </span>
+                                  <span className="font-semibold text-emerald-400">
+                                    Son 5: {pr.hits.l5.hit}/{pr.hits.l5.total}
+                                  </span>
+                                  {pr.hits.similar.total > 0 && (
+                                    <span className="text-cyan-300">
+                                      Benzer: {pr.hits.similar.hit}/{pr.hits.similar.total}
+                                    </span>
+                                  )}
+                                  {pr.valueEdge !== undefined && pr.valueEdge > 0 && (
+                                    <span className="font-bold text-emerald-300">+{pr.valueEdge}% Değer</span>
+                                  )}
+                                </div>
+                              </div>
+                              <div className="flex items-center justify-between gap-3 sm:justify-end">
+                                <div className="flex items-center gap-3">
+                                  <div className="text-right">
+                                    <div className="text-[9px] text-slate-400">
+                                      {pr.bestOdds ? pr.bookmaker : "Adil"}
+                                    </div>
+                                    <div className="text-sm font-black text-orange-400">
+                                      {(pr.bestOdds ?? pr.fairOdds).toFixed(2)}
+                                    </div>
+                                  </div>
+                                  <div className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2 py-1 text-center">
+                                    <div className="text-[8px] uppercase text-cyan-300">Güven</div>
+                                    <div className="text-sm font-black text-cyan-200">{pr.confidence}</div>
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => openGame(item.gameId, false)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:border-cyan-500/60"
+                                >
+                                  İncele <ArrowRight className="h-3 w-3" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </>
                 );
               })()}
