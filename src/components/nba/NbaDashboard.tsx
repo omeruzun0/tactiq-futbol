@@ -503,6 +503,7 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
   const [dailyDir, setDailyDir] = useState<"all" | "over" | "under">("all");
   const [dailyLineType, setDailyLineType] = useState<"all" | "main" | "extra">("all");
   const [dailyOnlyHigh, setDailyOnlyHigh] = useState(false);
+  const [bestListMode, setBestListMode] = useState<"single" | "combo">("single");
   const [warming, setWarming] = useState<{ done: number; total: number } | null>(null);
   const [cachedGameIds, setCachedGameIds] = useState<Set<number>>(new Set());
 
@@ -1646,11 +1647,33 @@ function recordBasketGameToJournal(league: BasketLeague, d: NbaGameAnalysis, sav
                 // Her maçın en güvenilir #1 sağlıklı tercihi (aktif filtrelere göre, güven ↓)
                 const bestPerGame: NbaDailyPick[] = [];
                 const seenBestGames = new Set<number>();
+                // Aynı maç 2'li oyuncu kombosu (her maçtan 2 FARKLI oyuncunun en güvenilir bahsi)
+                const legsByGame = new Map<number, NbaDailyPick[]>();
                 for (const p of filteredPool) {
-                  if (seenBestGames.has(p.gameId)) continue;
-                  seenBestGames.add(p.gameId);
-                  bestPerGame.push(p);
+                  if (!seenBestGames.has(p.gameId)) {
+                    seenBestGames.add(p.gameId);
+                    bestPerGame.push(p);
+                  }
+                  const arr = legsByGame.get(p.gameId) ?? [];
+                  if (arr.length < 2 && !arr.some((x) => x.playerId === p.playerId)) {
+                    arr.push(p);
+                    legsByGame.set(p.gameId, arr);
+                  }
                 }
+                const combosPerGame = [...legsByGame.values()]
+                  .filter((arr) => arr.length === 2)
+                  .map(([a, b]) => {
+                    const oA = a.prop.bestOdds ?? a.prop.fairOdds;
+                    const oB = b.prop.bestOdds ?? b.prop.fairOdds;
+                    const comboOdds = Math.round(oA * oB * 100) / 100;
+                    const avgConf = Math.round((a.prop.confidence + b.prop.confidence) / 2);
+                    const minConf = Math.min(a.prop.confidence, b.prop.confidence);
+                    const combinedProb =
+                      Math.round((a.prop.bestProb / 100) * (b.prop.bestProb / 100) * 1000) / 10;
+                    const oppositeTeams = a.teamAbbr !== b.teamAbbr;
+                    return { a, b, comboOdds, avgConf, minConf, combinedProb, oppositeTeams };
+                  })
+                  .sort((x, y) => y.avgConf - x.avgConf || y.minConf - x.minConf);
 
                 const displayItems = dailyOnlyHigh
                   ? filteredPool.filter(
@@ -1780,23 +1803,154 @@ function recordBasketGameToJournal(league: BasketLeague, d: NbaGameAnalysis, sav
                     )}
                   </div>
 
-                  {/* Her Maçın En Güvenilir #1 Tercihi */}
+                  {/* Her Maçın En Güvenilir #1 Tercihi & Aynı Maç 2'li Oyuncu Kombosu */}
                   {!dailyOnlyHigh && bestPerGame.length > 0 && (
                     <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 sm:p-5">
                       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <BarChart3 className="h-4 w-4 text-cyan-400" />
                           <h3 className="text-sm font-extrabold text-white">
-                            Her Maçın En Güvenilir #1 {leagueTitle} Bahsi
+                            {bestListMode === "combo"
+                              ? `Her Maçın En Güvenilir 2'li ${leagueTitle} Kombosu`
+                              : `Her Maçın En Güvenilir #1 ${leagueTitle} Bahsi`}
                           </h3>
                           <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-cyan-300">
-                            {bestPerGame.length} maç
+                            {bestListMode === "combo" ? `${combosPerGame.length} kombo` : `${bestPerGame.length} maç`}
                           </span>
                         </div>
-                        <span className="text-[11px] text-slate-400">
-                          Güven puanına göre yüksekten küçüğe
-                        </span>
+                        <div className="inline-flex rounded-full border border-slate-700 bg-slate-950 p-0.5 text-[11px]">
+                          <button
+                            type="button"
+                            onClick={() => setBestListMode("single")}
+                            className={`rounded-full px-3 py-1 font-bold transition ${
+                              bestListMode === "single"
+                                ? "bg-cyan-500 text-slate-950"
+                                : "text-slate-400 hover:text-white"
+                            }`}
+                          >
+                            Tekli (#1)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setBestListMode("combo")}
+                            className={`rounded-full px-3 py-1 font-bold transition ${
+                              bestListMode === "combo"
+                                ? "bg-violet-500 text-white"
+                                : "text-slate-400 hover:text-white"
+                            }`}
+                          >
+                            2&apos;li Kombo (Aynı Maç)
+                          </button>
+                        </div>
                       </div>
+                      {bestListMode === "combo" ? (
+                        combosPerGame.length === 0 ? (
+                          <div className="py-6 text-center text-xs text-slate-400">
+                            Seçili filtrede aynı maçtan 2 farklı oyuncu bulunan kombo yok. Filtreleri genişletebilirsin.
+                          </div>
+                        ) : (
+                          <div className="space-y-2.5">
+                            {combosPerGame.map(({ a, b, comboOdds, avgConf, combinedProb, oppositeTeams }, idx) => (
+                              <div
+                                key={`combo-${a.gameId}-${a.playerId}-${b.playerId}`}
+                                className="flex flex-col gap-3 rounded-xl border border-violet-500/30 bg-slate-950/75 p-3.5 transition hover:border-violet-400/60 sm:flex-row sm:items-center sm:justify-between"
+                              >
+                                <div className="min-w-0 flex-1 space-y-2">
+                                  <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
+                                    <span className="font-extrabold text-violet-300">#{idx + 1}</span>
+                                    <span className="font-bold text-slate-200">{a.matchLabel}</span>
+                                    <span>
+                                      •{" "}
+                                      {new Date(a.date).toLocaleString("tr-TR", {
+                                        day: "2-digit",
+                                        month: "short",
+                                        hour: "2-digit",
+                                        minute: "2-digit",
+                                      })}
+                                    </span>
+                                    <span
+                                      className={`rounded-full border px-1.5 py-0.5 text-[9px] font-bold ${
+                                        oppositeTeams
+                                          ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                                          : "border-amber-500/40 bg-amber-500/10 text-amber-300"
+                                      }`}
+                                    >
+                                      {oppositeTeams ? "Karşılıklı Takım" : "Aynı Takım"}
+                                    </span>
+                                    <span className="text-slate-400">
+                                      Birleşik Olasılık: <strong className="text-slate-200">%{combinedProb}</strong>
+                                    </span>
+                                  </div>
+                                  {[a, b].map((leg, li) => {
+                                    const pr = leg.prop;
+                                    return (
+                                      <div
+                                        key={`leg-${li}-${leg.playerId}-${pr.stat}`}
+                                        className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-800/80 bg-slate-900/60 px-2.5 py-1.5 text-xs"
+                                      >
+                                        <span className="text-[10px] font-black text-violet-400">
+                                          {li === 0 ? "1." : "2."}
+                                        </span>
+                                        <span className="font-extrabold text-white">
+                                          {leg.playerName}{" "}
+                                          <span className="font-normal text-slate-400">({leg.teamAbbr})</span>
+                                        </span>
+                                        <span
+                                          className={`rounded border px-2 py-0.5 text-[11px] font-extrabold ${
+                                            pr.isExtra
+                                              ? "border-fuchsia-500/40 bg-fuchsia-500/15 text-fuchsia-200"
+                                              : "border-orange-500/30 bg-orange-500/15 text-orange-200"
+                                          }`}
+                                        >
+                                          {fmtPropLabel(pr)}
+                                        </span>
+                                        {pr.isExtra && (
+                                          <span className="rounded-full bg-fuchsia-500/15 px-1.5 py-0.5 text-[9px] font-bold text-fuchsia-300">
+                                            Ek
+                                          </span>
+                                        )}
+                                        <span className="text-[10px] text-emerald-400">
+                                          S5: {pr.hits.l5.hit}/{pr.hits.l5.total}
+                                        </span>
+                                        <span className="ml-auto text-[11px] font-bold text-orange-300">
+                                          @{(pr.bestOdds ?? pr.fairOdds).toFixed(2)}{" "}
+                                          <span className="text-[10px] font-normal text-cyan-300">
+                                            (G:{pr.confidence})
+                                          </span>
+                                        </span>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                                <div className="flex items-center justify-between gap-3 sm:flex-col sm:items-end sm:justify-center">
+                                  <div className="flex items-center gap-2.5">
+                                    <div className="rounded-lg border border-violet-500/40 bg-violet-500/15 px-2.5 py-1 text-center">
+                                      <div className="text-[8px] uppercase text-violet-200">Ort. Güven</div>
+                                      <div className="text-sm font-black text-white">{avgConf}</div>
+                                    </div>
+                                    <div className="text-right">
+                                      <div className="text-[9px] text-slate-400">Kombo Oran</div>
+                                      <div className="text-lg font-black text-orange-400">
+                                        ~{comboOdds.toFixed(2)}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => openGame(a.gameId, false)}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:border-violet-400/60"
+                                  >
+                                    Maça Git <ArrowRight className="h-3 w-3" />
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                            <p className="text-[10px] text-slate-500">
+                              * Aynı maç kombo (Bet Builder / Çoklu Oyuncu) oranları iki bacağın çarpımı olarak yaklaşık gösterilir; büro korelasyona göre küçük fark uygulayabilir.
+                            </p>
+                          </div>
+                        )
+                      ) : (
                       <div className="space-y-2">
                         {bestPerGame.map((item, idx) => {
                           const pr = item.prop;
@@ -1898,6 +2052,7 @@ function recordBasketGameToJournal(league: BasketLeague, d: NbaGameAnalysis, sav
                           );
                         })}
                       </div>
+                      )}
                     </div>
                   )}
                 </>
