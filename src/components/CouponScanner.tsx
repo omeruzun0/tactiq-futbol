@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { BookmakerProfile, EvaluatedPick, MatchOdds } from "@/lib/football/types";
 import { evalFootballStakeTier } from "@/lib/stakeTier";
+import { SavedPick, upsertJournalPicks } from "@/lib/pickJournal";
 import {
   ArrowRight,
   Flame,
@@ -90,6 +91,33 @@ export default function CouponScanner({
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
+function recordFootballCouponToJournal(d: CouponResponse, savedAt: number) {
+  if (!d?.allScanned?.length) return;
+  const rows: SavedPick[] = [];
+  for (const item of d.allScanned) {
+    const picks = [item.bestPick, ...(item.alternatives || []).slice(0, 2)];
+    for (const p of picks) {
+      if (!p || p.confidence < 65) continue;
+      rows.push({
+        id: `f:${item.fixtureId}:${p.key}`,
+        sport: "football",
+        eventId: item.fixtureId,
+        date: item.date,
+        match: `${item.home.name} - ${item.away.name}`,
+        market: p.group,
+        selection: p.label,
+        footballKey: p.key,
+        odds: p.bookOdds ?? p.fairOdds,
+        bookmaker: p.bookOdds ? (item.odds?.provider ?? "1xBet") : "Adil Oran",
+        confidence: p.confidence,
+        probability: p.probability,
+        savedAt,
+      });
+    }
+  }
+  upsertJournalPicks(rows);
+}
+
   const scan = useCallback(async (force = false) => {
     const cacheKey = `tactiq_football_coupon_v2:${days}:${minOdds}:${legs}:${mode}:${group}:${dir}:${onlyTactical ? 1 : 0}:${bookie}`;
     if (!force) {
@@ -97,6 +125,7 @@ export default function CouponScanner({
       if (cached && cached.data) {
         setData(cached.data);
         setSavedAt(cached.savedAt);
+        recordFootballCouponToJournal(cached.data, cached.savedAt);
         setLoading(false);
         return;
       }
@@ -122,6 +151,7 @@ export default function CouponScanner({
       const ts = d.fetchedAt || Date.now();
       setSavedAt(ts);
       writeCouponCache(cacheKey, d, ts);
+      recordFootballCouponToJournal(d, ts);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {

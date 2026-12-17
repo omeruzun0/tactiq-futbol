@@ -11,6 +11,7 @@ import {
   NbaStyleKey,
 } from "@/lib/nba/types";
 import { evalBasketStakeTier } from "@/lib/stakeTier";
+import { SavedPick, fmtJournalSelection, upsertJournalPicks } from "@/lib/pickJournal";
 import {
   Activity,
   AlertTriangle,
@@ -516,6 +517,82 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
     setGames(d.games ?? []);
   }, [league, isEuro]);
 
+function recordBasketDailyToJournal(league: BasketLeague, d: NbaPicksResponse, savedAt: number) {
+  if (!d?.withOdds || d.usedFallback || !d.allPicks?.length) return;
+  const rows: SavedPick[] = [];
+  for (const item of d.allPicks) {
+    const pr = item.prop;
+    if (!pr.isRealLine || pr.confidence < 65) continue;
+    rows.push({
+      id: `b:${league}:${item.gameId}:${item.playerId}:${pr.stat}:${pr.line}:${pr.bestSide}`,
+      sport: league,
+      eventId: item.gameId,
+      date: item.date,
+      match: item.matchLabel,
+      market: pr.statLabel,
+      selection: fmtJournalSelection({
+        playerName: item.playerName,
+        statLabel: pr.statLabel,
+        line: pr.line,
+        side: pr.bestSide,
+        milestone: pr.milestone,
+      }),
+      playerId: item.playerId,
+      playerName: item.playerName,
+      stat: pr.stat,
+      line: pr.line,
+      side: pr.bestSide,
+      milestone: pr.milestone,
+      isExtra: pr.isExtra,
+      odds: pr.bestOdds,
+      bookmaker: pr.bookmaker ?? (pr.isExtra ? "1xBet Ek" : "1xBet"),
+      confidence: pr.confidence,
+      probability: pr.bestProb,
+      savedAt,
+    });
+  }
+  upsertJournalPicks(rows);
+}
+
+function recordBasketGameToJournal(league: BasketLeague, d: NbaGameAnalysis, savedAt: number) {
+  if (!d?.hasRealProps || !d.topPicks?.length) return;
+  const matchLabel =
+    league === "euroleague" ? `${d.home.abbr} - ${d.away.abbr}` : `${d.away.abbr} @ ${d.home.abbr}`;
+  const rows: SavedPick[] = [];
+  for (const tp of d.topPicks) {
+    const pr = tp.prop;
+    if (!pr.isRealLine || pr.confidence < 65) continue;
+    rows.push({
+      id: `b:${league}:${d.game.id}:${tp.playerId}:${pr.stat}:${pr.line}:${pr.bestSide}`,
+      sport: league,
+      eventId: d.game.id,
+      date: d.game.date,
+      match: matchLabel,
+      market: pr.statLabel,
+      selection: fmtJournalSelection({
+        playerName: tp.playerName,
+        statLabel: pr.statLabel,
+        line: pr.line,
+        side: pr.bestSide,
+        milestone: pr.milestone,
+      }),
+      playerId: tp.playerId,
+      playerName: tp.playerName,
+      stat: pr.stat,
+      line: pr.line,
+      side: pr.bestSide,
+      milestone: pr.milestone,
+      isExtra: pr.isExtra,
+      odds: pr.bestOdds,
+      bookmaker: pr.bookmaker ?? (pr.isExtra ? "1xBet Ek" : "1xBet"),
+      confidence: pr.confidence,
+      probability: pr.bestProb,
+      savedAt,
+    });
+  }
+  upsertJournalPicks(rows);
+}
+
   const loadDaily = useCallback(
     async (withOdds = true, force = false) => {
       const cacheKey = `tactiq_basket_live_v4:${league}`;
@@ -524,6 +601,7 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
         if (cached && cached.data.allPicks?.length > 0) {
           setDaily(cached.data);
           setDailySavedAt(cached.savedAt);
+          recordBasketDailyToJournal(league, cached.data, cached.savedAt);
           return;
         }
       }
@@ -544,6 +622,7 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
           const ts = d.fetchedAt || Date.now();
           setDailySavedAt(ts);
           writeBrowserCache(cacheKey, d, ts);
+          recordBasketDailyToJournal(league, d, ts);
         } else if (!withOdds) {
           setDailySavedAt(null);
         }
@@ -605,6 +684,7 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
         setAnalysis(d);
         if (d.hasRealProps && missingIds === undefined) {
           writeBrowserCache(gCacheKey, d);
+          recordBasketGameToJournal(league, d, Date.now());
         }
         if (d.players?.length) {
           setSelectedPlayerId((prev) =>
