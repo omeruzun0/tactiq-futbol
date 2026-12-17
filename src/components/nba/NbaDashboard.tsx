@@ -503,6 +503,8 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
   const [dailyDir, setDailyDir] = useState<"all" | "over" | "under">("all");
   const [dailyLineType, setDailyLineType] = useState<"all" | "main" | "extra">("all");
   const [dailyOnlyHigh, setDailyOnlyHigh] = useState(false);
+  const [warming, setWarming] = useState<{ done: number; total: number } | null>(null);
+  const [cachedGameIds, setCachedGameIds] = useState<Set<number>>(new Set());
 
   const loadStatus = useCallback(async () => {
     const r = await fetch(`/api/nba/status?league=${league}`);
@@ -511,10 +513,12 @@ export default function NbaDashboard({ league = "nba" }: { league?: BasketLeague
     return d;
   }, [league]);
 
-  const loadCatalog = useCallback(async () => {
+  const loadCatalog = useCallback(async (): Promise<NbaCatalogGame[]> => {
     const r = await fetch(`/api/nba/catalog?league=${league}&days=${isEuro ? 7 : 3}`);
     const d = await r.json();
-    setGames(d.games ?? []);
+    const list: NbaCatalogGame[] = d.games ?? [];
+    setGames(list);
+    return list;
   }, [league, isEuro]);
 
 function recordBasketDailyToJournal(league: BasketLeague, d: NbaPicksResponse, savedAt: number) {
@@ -593,8 +597,75 @@ function recordBasketGameToJournal(league: BasketLeague, d: NbaGameAnalysis, sav
   upsertJournalPicks(rows);
 }
 
+  const warmGamesFromServer = useCallback(
+    async (gameIds: number[], force: boolean, allowFirstNetwork: boolean) => {
+      const uniqueIds = [...new Set(gameIds)].slice(0, 16);
+      if (uniqueIds.length === 0) return;
+
+      const ready = new Set<number>();
+      const toFetch: number[] = [];
+      for (const id of uniqueIds) {
+        const gKey = `tactiq_basket_game_v4:${league}:${id}`;
+        if (!force) {
+          const hit = readBrowserCache<NbaGameAnalysis>(gKey);
+          if (hit?.data?.hasRealProps) {
+            ready.add(id);
+            continue;
+          }
+        }
+        toFetch.push(id);
+      }
+      setCachedGameIds((prev) => new Set([...prev, ...ready]));
+      if (toFetch.length === 0) return;
+
+      setWarming({ done: 0, total: toFetch.length });
+      let done = 0;
+
+      const fetchOne = async (id: number, useNet: boolean) => {
+        try {
+          const gKey = `tactiq_basket_game_v4:${league}:${id}`;
+          const qs = new URLSearchParams({ gameId: String(id), league });
+          if (useNet) qs.set("fetchOdds", "1");
+          const r = await fetch(`/api/nba/game?${qs}`);
+          if (r.ok) {
+            const d = (await r.json()) as NbaGameAnalysis;
+            if (d.hasRealProps) {
+              writeBrowserCache(gKey, d);
+              recordBasketGameToJournal(league, d, Date.now());
+              setCachedGameIds((prev) => new Set([...prev, id]));
+              setAnalysis((cur) => (cur && cur.game.id === id ? d : cur));
+            }
+          }
+        } catch {
+          // yoksay
+        }
+        done++;
+        setWarming({ done, total: toFetch.length });
+      };
+
+      // Sunucu RAM'i henüz ısınmadıysa ilk maçı tek başına (fetchOdds=1) beklet ki
+      // kalan tüm maçlar sıcak 12 saatlik RAM havuzundan 0 ekstra krediyle paralel okunsun.
+      let startIdx = 0;
+      if (allowFirstNetwork && toFetch.length > 0) {
+        await fetchOne(toFetch[0], true);
+        startIdx = 1;
+      }
+
+      let idx = startIdx;
+      await Promise.all(
+        Array.from({ length: Math.min(4, toFetch.length - startIdx) }, async () => {
+          while (idx < toFetch.length) {
+            await fetchOne(toFetch[idx++], false);
+          }
+        })
+      );
+      setWarming(null);
+    },
+    [league]
+  );
+
   const loadDaily = useCallback(
-    async (withOdds = true, force = false) => {
+    async (withOdds = true, force = false): Promise<NbaPicksResponse | null> => {
       const cacheKey = `tactiq_basket_live_v4:${league}`;
       if (withOdds && !force) {
         const cached = readBrowserCache<NbaPicksResponse>(cacheKey);
@@ -602,7 +673,7 @@ function recordBasketGameToJournal(league: BasketLeague, d: NbaGameAnalysis, sav
           setDaily(cached.data);
           setDailySavedAt(cached.savedAt);
           recordBasketDailyToJournal(league, cached.data, cached.savedAt);
-          return;
+          return cached.data;
         }
       }
       setLoadingDaily(true);
@@ -626,11 +697,41 @@ function recordBasketGameToJournal(league: BasketLeague, d: NbaGameAnalysis, sav
         } else if (!withOdds) {
           setDailySavedAt(null);
         }
+        return d;
       } finally {
         setLoadingDaily(false);
       }
     },
     [league, isEuro]
+  );
+
+  /**
+   * Tek tuşla: Günün Kuponu + Bültendeki TÜM maçları canlı 1xBet baremleriyle günceller
+   * (NBA + EuroLeague toplam yalnızca 1 OddsPapi kredisi harcar, tüm maçları 12 saat tarayıcıda saklar).
+   */
+  const refreshAllLive = useCallback(
+    async (force = false) => {
+      if (force) setCachedGameIds(new Set());
+      const [catalogList, dailyRes] = await Promise.all([
+        loadCatalog(),
+        loadDaily(true, force),
+      ]);
+      const upcomingIds = catalogList
+        .filter((g) => g.status !== "FINAL")
+        .map((g) => g.id);
+      if (dailyRes?.allPicks?.length) {
+        for (const p of dailyRes.allPicks) {
+          if (!upcomingIds.includes(p.gameId)) upcomingIds.push(p.gameId);
+        }
+      }
+      if (upcomingIds.length > 0 && !dailyRes?.oddsError) {
+        // loadDaily taze çekim yaptıysa sunucu RAM'i zaten 12 saatlik 1xBet havuzuyla dolu (0 ekstra kredi!)
+        // Eğer daily önbellekten geldiyse ve bazı maçlar eksikse ilk maçta sunucu RAM'ini uyandır (1 kredi)
+        const dailyWasFreshFromServer = Boolean(force || (dailyRes && dailyRes.fetchedAt && Date.now() - dailyRes.fetchedAt < 60_000));
+        await warmGamesFromServer(upcomingIds, force, !dailyWasFreshFromServer);
+      }
+    },
+    [loadCatalog, loadDaily, warmGamesFromServer]
   );
 
   useEffect(() => {
@@ -640,11 +741,11 @@ function recordBasketGameToJournal(league: BasketLeague, d: NbaGameAnalysis, sav
     setStatFilter("all");
     setDailyStat("all");
     setDailyDir("all");
+    setCachedGameIds(new Set());
     loadStatus();
-    loadCatalog();
-    // Siteye girince 12 saatlik 1xBet canlı önbelleği otomatik yükle (eskiyse 1 tek istekte günceller)
-    loadDaily(true, false);
-  }, [league, loadStatus, loadCatalog, loadDaily]);
+    // Siteye girince Günün Kuponu + TÜM maçları 12 saatlik canlı önbellekten (eskiyse 1 istekte) yükle
+    refreshAllLive(false);
+  }, [league, loadStatus, refreshAllLive]);
 
   const running = status?.sync.running;
   useEffect(() => {
@@ -652,10 +753,10 @@ function recordBasketGameToJournal(league: BasketLeague, d: NbaGameAnalysis, sav
     const t = setInterval(async () => {
       const s = await loadStatus();
       loadCatalog();
-      if (!s.sync.running) loadDaily(true, false);
+      if (!s.sync.running) refreshAllLive(false);
     }, 2500);
     return () => clearInterval(t);
-  }, [running, loadStatus, loadCatalog, loadDaily]);
+  }, [running, loadStatus, loadCatalog, refreshAllLive]);
 
   const openGame = async (gameId: number, fetchOdds = false, missingIds?: number[], force = false) => {
     setSelectedGameId(gameId);
@@ -685,6 +786,7 @@ function recordBasketGameToJournal(league: BasketLeague, d: NbaGameAnalysis, sav
         if (d.hasRealProps && missingIds === undefined) {
           writeBrowserCache(gCacheKey, d);
           recordBasketGameToJournal(league, d, Date.now());
+          setCachedGameIds((prev) => new Set([...prev, gameId]));
         }
         if (d.players?.length) {
           setSelectedPlayerId((prev) =>
@@ -733,6 +835,21 @@ function recordBasketGameToJournal(league: BasketLeague, d: NbaGameAnalysis, sav
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         {/* Sol Panel: NBA Bülteni */}
         <aside className="space-y-4 lg:col-span-4">
+          <button
+            type="button"
+            onClick={() => refreshAllLive(true)}
+            disabled={loadingDaily || Boolean(warming)}
+            className="flex w-full items-center justify-center gap-2 rounded-2xl bg-orange-500 px-3.5 py-2.5 text-xs font-extrabold text-slate-950 shadow-md shadow-orange-500/15 transition hover:bg-orange-400 disabled:opacity-70"
+            title="Tek seferde Günün Kuponu ve tüm maçların canlı 1xBet baremlerini günceller (toplam 1 kredi)"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loadingDaily || warming ? "animate-spin" : ""}`} />
+            {loadingDaily
+              ? "Günün Kuponu Güncelleniyor..."
+              : warming
+              ? `Maçlar Güncelleniyor (${warming.done}/${warming.total})...`
+              : `Tüm Maçları & Kuponu Güncelle`}
+          </button>
+
           <button
             type="button"
             onClick={() => {
@@ -790,7 +907,10 @@ function recordBasketGameToJournal(league: BasketLeague, d: NbaGameAnalysis, sav
                     }`}
                   >
                     <div className="flex items-center justify-between text-[10px] text-slate-400">
-                      <span>
+                      <span className="flex items-center gap-1.5">
+                        {cachedGameIds.has(g.id) && (
+                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" title="Canlı 1xBet hazır" />
+                        )}
                         {new Date(g.date).toLocaleString("tr-TR", {
                           day: "2-digit",
                           month: "short",
@@ -1347,13 +1467,15 @@ function recordBasketGameToJournal(league: BasketLeague, d: NbaGameAnalysis, sav
                     </button>
                     <button
                       type="button"
-                      onClick={() => loadDaily(true, true)}
-                      disabled={loadingDaily}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-orange-500 px-3.5 py-2 text-xs font-extrabold text-slate-950 hover:bg-orange-400"
-                      title="12 saat beklemeden 1xBet canlı oranlarını şimdi yeniler (NBA+EuroLeague toplam 1 kredi)"
+                      onClick={() => refreshAllLive(true)}
+                      disabled={loadingDaily || Boolean(warming)}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-orange-500 px-3.5 py-2 text-xs font-extrabold text-slate-950 hover:bg-orange-400 disabled:opacity-70"
+                      title="12 saat beklemeden Günün Kuponu ve TÜM maçların canlı 1xBet oranlarını tek seferde yeniler (toplam 1 kredi)"
                     >
                       <DollarSign className="h-3.5 w-3.5" />
-                      1xBet Şimdi Yenile
+                      {warming
+                        ? `Maçlar (${warming.done}/${warming.total})...`
+                        : "Tümünü Güncelle (1xBet)"}
                     </button>
                   </div>
                 </div>
