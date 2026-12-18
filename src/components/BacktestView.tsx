@@ -106,9 +106,15 @@ export default function BacktestView() {
       if (r.ok) {
         const res = (await r.json()) as {
           grades?: Record<string, { status: "pending" | "won" | "lost" | "void"; actual?: string }>;
+          syncing?: string[];
         };
         if (res.grades && Object.keys(res.grades).length > 0) {
           setJournal(applyJournalGrades(res.grades));
+        }
+        if (res.syncing && res.syncing.length > 0) {
+          window.setTimeout(() => {
+            void refreshJournal();
+          }, 8000);
         }
       }
     } finally {
